@@ -8,7 +8,9 @@ export type Route =
   | { name: 'new-patient'; prefill?: string; then?: 'visit' }
   | { name: 'patient'; id: string; tab?: 'timeline' | 'photos' | 'reports' }
   | { name: 'edit-patient'; id: string }
-  | { name: 'visit'; patientId: string; visitId?: string }
+  | { name: 'visit'; patientId: string; visitId?: string; scan?: boolean }
+  | { name: 'operation'; patientId: string; id?: string; scan?: boolean }
+  | { name: 'logbook' }
   | { name: 'diagnosis'; patientId: string; diagnosisId?: string }
   | { name: 'followups'; filter?: string }
   | { name: 'more' }

@@ -214,6 +214,7 @@ input[type='checkbox'] { width: 22px; height: 22px; min-height: 0; flex: none; a
 .progress-bar span { display: block; height: 100%; background: var(--teal); transition: width 0.3s; }
 .tl-photo .tl-kind { background: var(--green-soft); color: var(--green); }
 .tl-report .tl-kind, .tl-hpr .tl-kind { background: #f3f0ff; color: #4b3a99; }
+.tl-surgery .tl-kind { background: #fdecea; color: var(--red); }
 .tl-reminder .tl-kind { background: var(--amber-soft); color: var(--amber); }
 .tl-thumb { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 8px; margin-top: 6px; }
 
@@ -275,3 +276,10 @@ input[type='checkbox'] { width: 22px; height: 22px; min-height: 0; flex: none; a
   .tiles, .quick, .actions4 { grid-template-columns: repeat(2, 1fr); }
   .two { grid-template-columns: 1fr; }
 }
+
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tab-h) + 12px + env(safe-area-inset-bottom)); z-index: 15; background: var(--teal); color: #fff; border: 0; border-radius: 12px; padding: 12px 14px; font-size: 14px; text-align: left; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); max-width: 696px; margin: 0 auto; }
+.mr-row .field-label::after { content: 'machine-read, verify'; margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--amber); background: var(--amber-soft); padding: 1px 6px; border-radius: 6px; }
+.scan-card { border-color: var(--teal); background: #f6fbfb; }
+.actions8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; }
+.actions8 .act { min-height: 66px; font-size: 12px; padding: 8px 2px; text-align: center; line-height: 1.2; }
+.actions8 .act span { font-size: 20px; }

@@ -28,11 +28,12 @@ function csp(): Plugin {
 
 export default defineConfig({
   base: './',
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '0.3.0') },
   plugins: [
     react(),
     csp(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['icon.svg'],
       manifest: {
         name: 'Onco Command Centre',
@@ -51,10 +52,21 @@ export default defineConfig({
         ]
       },
       workbox: {
-        // Everything, including the text reader (about 15 MB), is stored on the phone so it works offline.
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,wasm,gz,pfb,ttf}'],
-        maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
-        navigateFallback: 'index.html'
+        // The app itself (about 3 MB) is installed with each update. The text reader (about 7 MB)
+        // is kept in its own store, fetched once in the background, and stays across updates.
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,wasm,pfb,ttf}'],
+        globIgnores: ['ocr/**'],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        navigateFallback: 'index.html',
+        cleanupOutdatedCaches: true,
+        importScripts: ['sw-extra.js'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/ocr/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'ocr-reader-v1', expiration: { maxEntries: 10 } }
+          }
+        ]
       }
     })
   ]
