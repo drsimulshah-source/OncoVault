@@ -3,7 +3,12 @@ import { all, get, now, put, uid } from '../db';
 import { FOLLOWUP_CHIPS, STATUSES } from '../data';
 import { PatientStatus } from '../types';
 import { Empty, Header, phoneLink, statusClass, useNav, useStore, whatsappLink } from '../ui';
-import { addDays, ageSex, diagnosisText, fmtDate, latestStaging, nextFollowUp, patientVisits, primaryDiagnosis, relDays, stageText, today } from '../util';
+import { addDays, ageSex, diagnosisText, fmtDate, latestStaging, nextFollowUp, openTasks, patientVisits, primaryDiagnosis, relDays, stageText, taskTitle, today } from '../util';
+import { PhotoGallery } from './Photos';
+import { ReportsList } from './Reports';
+import { hprSummary } from './Hpr';
+import { ReminderForm, TaskRow } from './Reminders';
+import { SecureImg } from '../media';
 
 interface TItem {
   date: string;
@@ -12,11 +17,14 @@ interface TItem {
   title: string;
   body?: string;
   onClick?: () => void;
+  thumb?: string;
 }
 
-export function PatientPage({ id }: { id: string }) {
+export function PatientPage({ id, tab: initialTab }: { id: string; tab?: 'timeline' | 'photos' | 'reports' }) {
   useStore();
   const nav = useNav();
+  const [tab, setTab] = useState(initialTab || 'timeline');
+  const [remOpen, setRemOpen] = useState(false);
   const [fuOpen, setFuOpen] = useState(false);
   const [fuReason, setFuReason] = useState('Follow-up');
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -65,6 +73,52 @@ export function PatientPage({ id }: { id: string }) {
     items.push({ date: s.date, at: s.created_at, kind: 'Stage', title: `${s.kind} stage: ${stageText(s)}`, onClick: () => nav.go({ name: 'diagnosis', patientId: id, diagnosisId: s.diagnosis_id }) });
   for (const f of all('follow_ups').filter((f) => f.patient_id === id))
     items.push({ date: f.due_date, at: f.created_at, kind: 'Follow-up', title: `${f.reason} — ${f.status}`, body: (f.history || []).map((h) => `${fmtDate(h.at.slice(0, 10))}: ${h.action}`).join('\n') });
+  const photos = all('photos').filter((x) => x.patient_id === id);
+  const docs = all('documents').filter((x) => x.patient_id === id);
+  const hprs = all('hpr_reports').filter((x) => x.patient_id === id);
+  const tasks = all('tasks').filter((x) => x.patient_id === id);
+  const pending = openTasks(id);
+  // Photos taken on the same day at the same site show as one timeline entry.
+  const photoDays = new Map<string, typeof photos>();
+  for (const ph of photos) {
+    const k = `${ph.taken_on}|${ph.site || ''}|${ph.phase || ''}`;
+    photoDays.set(k, [...(photoDays.get(k) || []), ph]);
+  }
+  for (const list of photoDays.values()) {
+    const ph = list[0];
+    items.push({
+      date: ph.taken_on,
+      at: ph.created_at,
+      kind: 'Photo',
+      title: `${list.length > 1 ? list.length + ' photos' : 'Photo'}${ph.site ? ' · ' + ph.site : ''}${ph.phase ? ' · ' + ph.phase : ''}`,
+      body: list.map((x) => x.description).filter(Boolean).join('\n'),
+      thumb: ph.thumb_id,
+      onClick: () => nav.go({ name: 'photo', id: ph.id })
+    });
+  }
+  for (const d of docs)
+    items.push({
+      date: d.date,
+      at: d.created_at,
+      kind: 'Report',
+      title: `${d.kind}${d.lab ? ' · ' + d.lab : ''}`,
+      body: d.text ? d.text.slice(0, 400) + (d.text.length > 400 ? '…' : '') : d.notes,
+      thumb: d.pages[0]?.thumb_id,
+      onClick: () => nav.go({ name: 'report', id: d.id })
+    });
+  for (const hr of hprs)
+    items.push({
+      date: hr.date,
+      at: hr.created_at,
+      kind: 'HPR',
+      title: hprSummary(hr) + (hr.verified ? '' : ' (verify)'),
+      body: [hr.specimen_type && `Specimen: ${hr.specimen_type}${hr.specimen ? ' — ' + hr.specimen : ''}`, hr.grade && `Grade: ${hr.grade}`, hr.tumour_size && `Size: ${hr.tumour_size}`, hr.doi_mm && `DOI: ${hr.doi_mm} mm`, hr.lvi && `LVI: ${hr.lvi}`, hr.pni && `PNI: ${hr.pni}`, hr.closest_margin_mm && `Closest margin: ${hr.closest_margin_mm} mm`, hr.ene && `ENE: ${hr.ene}`, hr.comments]
+        .filter(Boolean)
+        .join('\n'),
+      onClick: () => nav.go({ name: 'hpr', patientId: id, hprId: hr.id })
+    });
+  for (const tk of tasks)
+    items.push({ date: tk.status === 'Done' && tk.done_at ? tk.done_at.slice(0, 10) : tk.due_date, at: tk.created_at, kind: 'Reminder', title: `${taskTitle(tk)} — ${tk.status}`, body: (tk.history || []).map((h) => `${fmtDate(h.at.slice(0, 10))}: ${h.action}`).join('\n') });
   items.sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
 
   const setStatus = async (s: PatientStatus) => {
@@ -104,20 +158,35 @@ export function PatientPage({ id }: { id: string }) {
         {p.private_note && <div className="private">🔒 {p.private_note}</div>}
       </div>
 
-      <div className="actions4">
+      <div className="actions6">
         <button className="act primary" onClick={() => nav.go({ name: 'visit', patientId: id })}>
           <span>🩺</span>OPD visit
         </button>
         <button className="act" onClick={() => nav.go({ name: 'diagnosis', patientId: id, diagnosisId: primary?.id })}>
           <span>🧬</span>Diagnosis
         </button>
-        <button className="act" onClick={() => setFuOpen(!fuOpen)}>
+        <button className={'act' + (fuOpen ? ' on' : '')} onClick={() => { setFuOpen(!fuOpen); setRemOpen(false); }}>
           <span>📅</span>Follow-up
         </button>
-        <button className="act" disabled title="Coming in part 2">
+        <button className="act" onClick={() => nav.go({ name: 'photo-new', patientId: id })}>
           <span>📷</span>Photo
         </button>
+        <button className="act" onClick={() => nav.go({ name: 'report-new', patientId: id })}>
+          <span>📄</span>Report / HPR
+        </button>
+        <button className={'act' + (remOpen ? ' on' : '')} onClick={() => { setRemOpen(!remOpen); setFuOpen(false); }}>
+          <span>⏰</span>Reminder
+        </button>
       </div>
+
+      {remOpen && <ReminderForm patientId={id} onDone={() => setRemOpen(false)} />}
+      {pending.length > 0 && (
+        <div className="list pending">
+          {pending.map((tk) => (
+            <TaskRow key={tk.id} t={tk} showPatient={false} />
+          ))}
+        </div>
+      )}
 
       {fuOpen && (
         <div className="card">
@@ -153,8 +222,22 @@ export function PatientPage({ id }: { id: string }) {
         </div>
       )}
 
-      <h2 className="sec">Timeline</h2>
-      {items.length === 0 ? (
+      <div className="seg">
+        <button className={tab === 'timeline' ? 'on' : ''} onClick={() => setTab('timeline')}>
+          Timeline
+        </button>
+        <button className={tab === 'photos' ? 'on' : ''} onClick={() => setTab('photos')}>
+          Photos{photos.length ? ` (${photos.length})` : ''}
+        </button>
+        <button className={tab === 'reports' ? 'on' : ''} onClick={() => setTab('reports')}>
+          Reports{docs.length + hprs.length ? ` (${docs.length + hprs.length})` : ''}
+        </button>
+      </div>
+      {tab === 'photos' ? (
+        <PhotoGallery patientId={id} />
+      ) : tab === 'reports' ? (
+        <ReportsList patientId={id} />
+      ) : items.length === 0 ? (
         <Empty>Nothing recorded yet. Start with an OPD visit.</Empty>
       ) : (
         <ol className="timeline">
@@ -167,6 +250,7 @@ export function PatientPage({ id }: { id: string }) {
                 <div className="tl-body">
                   <button className="tl-head" onClick={() => setExpanded(isOpen ? null : key)}>
                     <span className="tl-kind">{it.kind}</span> {it.title}
+                    {it.thumb && <SecureImg id={it.thumb} className="tl-thumb" />}
                   </button>
                   {isOpen && (
                     <>

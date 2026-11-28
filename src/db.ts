@@ -15,7 +15,9 @@ import { Base, TABLES, TableName, Tables, AuditEntry, Settings } from './types';
 
 // ---------- IndexedDB plumbing ----------
 const DB_NAME = 'onco-cc';
-const DB_VERSION = 1;
+// Version 2 (part 2) adds the 'blobs' store for encrypted photos and report pages.
+// Upgrading keeps every existing record untouched.
+const DB_VERSION = 2;
 
 interface StoredRecord {
   k: string; // `${table}:${id}`
@@ -42,9 +44,17 @@ function openIdb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
       if (!db.objectStoreNames.contains('records')) db.createObjectStore('records', { keyPath: 'k' });
+      if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'k' });
+    };
+    req.onblocked = () => {
+      // An older copy of the app is still open in another tab; it closes its connection on versionchange.
     };
     req.onsuccess = () => {
       idb = req.result;
+      idb.onversionchange = () => {
+        idb?.close();
+        idb = null;
+      };
       resolve(idb);
     };
     req.onerror = () => reject(req.error);
@@ -184,6 +194,7 @@ export async function changePin(oldPin: string, newPin: string): Promise<boolean
 export function lock() {
   dataKey = null;
   cache.clear();
+  clearBlobUrls();
   notify();
 }
 
@@ -194,6 +205,7 @@ async function loadAll() {
   TABLES.forEach((t) => cache.set(t, new Map()));
   for (const r of rows || []) {
     const rec = await decryptJSON<Base>(dataKey, r);
+    if (!cache.has(r.t)) cache.set(r.t, new Map());
     cache.get(r.t)!.set(rec.id, rec);
   }
   notify();
@@ -275,8 +287,80 @@ export async function updateSettings(patch: Partial<Settings>) {
   await put('settings', { ...settings(), ...patch });
 }
 
+// ---------- Encrypted blob store (photos, report pages) ----------
+// Each image is encrypted with the same data key as the records, and is read
+// only when it is shown, so unlocking stays fast however many photos there are.
+
+interface StoredBlob {
+  k: string;
+  iv: Uint8Array<ArrayBuffer>;
+  ct: ArrayBuffer;
+  mime: string;
+}
+
+export async function putBlob(data: Blob | ArrayBuffer, mime?: string, id: string = uid()): Promise<string> {
+  if (!dataKey) throw new Error('App is locked');
+  const bytes = data instanceof Blob ? await data.arrayBuffer() : data;
+  const iv = randomBytes(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, bytes);
+  const row: StoredBlob = { k: id, iv, ct, mime: mime || (data instanceof Blob ? data.type : '') || 'application/octet-stream' };
+  await tx('blobs', 'readwrite', (s) => void s.put(row));
+  return id;
+}
+
+export async function getBlob(id: string): Promise<Blob | null> {
+  if (!dataKey) throw new Error('App is locked');
+  const row = await tx<StoredBlob | undefined>('blobs', 'readonly', (s) => s.get(id) as IDBRequest<StoredBlob | undefined>);
+  if (!row) return null;
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: row.iv }, dataKey, row.ct);
+  return new Blob([pt], { type: row.mime });
+}
+
+const blobUrls = new Map<string, Promise<string | null>>();
+
+/** A temporary in-memory URL for showing an encrypted image. Cleared when the app locks. */
+export function blobUrl(id: string): Promise<string | null> {
+  let p = blobUrls.get(id);
+  if (!p) {
+    p = getBlob(id).then((b) => (b ? URL.createObjectURL(b) : null));
+    blobUrls.set(id, p);
+    p.catch(() => blobUrls.delete(id));
+  }
+  return p;
+}
+
+function clearBlobUrls() {
+  blobUrls.forEach((p) => p.then((u) => u && URL.revokeObjectURL(u)).catch(() => undefined));
+  blobUrls.clear();
+}
+
+async function blobKeys(): Promise<string[]> {
+  return tx<IDBValidKey[]>('blobs', 'readonly', (s) => s.getAllKeys()).then((k) => (k || []) as string[]);
+}
+
+export async function blobCount(): Promise<number> {
+  return tx<number>('blobs', 'readonly', (s) => s.count());
+}
+
 // ---------- Encrypted backup ----------
-export interface BackupFile {
+// Version 2 file layout (binary, so photos do not need to be held as text):
+//   "OCC2" | u32 header length | header JSON (salt, iterations, counts; not secret)
+//   then sections, each: u32 ciphertext length | 12-byte IV | AES-GCM ciphertext
+//   section 0 = all records as JSON; each further section = one image.
+// The header is bound to every section as additional data, so it cannot be altered.
+// Version 1 files (part 1, plain JSON text) can still be restored.
+
+export interface BackupHeader {
+  format: 'onco-cc-backup';
+  version: 2;
+  created_at: string;
+  salt: string;
+  iterations: number;
+  counts: Record<string, number>;
+  blobs: number;
+}
+
+interface BackupFileV1 {
   format: 'onco-cc-backup';
   version: 1;
   created_at: string;
@@ -287,57 +371,201 @@ export interface BackupFile {
   counts: Record<string, number>;
 }
 
+const MAGIC = 'OCC2';
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function u32(n: number) {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, n);
+  return b;
+}
+
 export async function makeBackup(password: string): Promise<{ blob: Blob; filename: string }> {
+  if (!dataKey) throw new Error('App is locked');
   const payload: Record<string, Base[]> = {};
   const counts: Record<string, number> = {};
   TABLES.forEach((t) => {
     payload[t] = all(t, true);
     counts[t] = payload[t].length;
   });
+  const ids = await blobKeys();
   const salt = randomBytes(16);
+  const header: BackupHeader = { format: 'onco-cc-backup', version: 2, created_at: now(), salt: toB64(salt), iterations: BACKUP_ITERATIONS, counts, blobs: ids.length };
+  const headerBytes = enc.encode(JSON.stringify(header));
   const key = await deriveKey(password, salt, BACKUP_ITERATIONS);
-  const box = await encryptJSON(key, payload);
-  const file: BackupFile = {
-    format: 'onco-cc-backup',
-    version: 1,
-    created_at: now(),
-    salt: toB64(salt),
-    iterations: BACKUP_ITERATIONS,
-    ...box,
-    counts
+
+  const chunks: Blob[] = [];
+  let parts: BlobPart[] = [enc.encode(MAGIC), u32(headerBytes.length), headerBytes];
+  let pending = 0;
+  const section = async (bytes: Uint8Array<ArrayBuffer>) => {
+    const iv = randomBytes(12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: headerBytes }, key, bytes);
+    parts.push(u32(ct.byteLength), iv, ct);
+    pending += ct.byteLength;
+    // Hand finished parts to a Blob regularly so the browser can keep them out of memory.
+    if (pending > 16 * 1024 * 1024) {
+      chunks.push(new Blob(parts));
+      parts = [];
+      pending = 0;
+    }
   };
+
+  await section(enc.encode(JSON.stringify(payload)));
+  for (const id of ids) {
+    const b = await getBlob(id);
+    if (!b) continue;
+    const idB = enc.encode(id);
+    const mimeB = enc.encode(b.type);
+    const data = new Uint8Array(await b.arrayBuffer());
+    const entry = new Uint8Array(new ArrayBuffer(4 + idB.length + mimeB.length + data.length));
+    entry[0] = idB.length >> 8;
+    entry[1] = idB.length & 255;
+    entry.set(idB, 2);
+    entry[2 + idB.length] = mimeB.length >> 8;
+    entry[3 + idB.length] = mimeB.length & 255;
+    entry.set(mimeB, 4 + idB.length);
+    entry.set(data, 4 + idB.length + mimeB.length);
+    await section(entry);
+  }
+  chunks.push(new Blob(parts));
+
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   await updateSettings({ last_backup_at: now() });
-  await audit('settings', 'backup', 'backup', undefined, counts);
-  return { blob: new Blob([JSON.stringify(file)], { type: 'application/octet-stream' }), filename: `oncocc-backup-${stamp}.occ` };
+  await audit('settings', 'backup', 'backup', undefined, { ...counts, images: ids.length });
+  return { blob: new Blob(chunks, { type: 'application/octet-stream' }), filename: `oncocc-backup-${stamp}.occ` };
 }
 
-export async function readBackup(text: string, password: string): Promise<Record<string, Base[]>> {
-  const file = JSON.parse(text) as BackupFile;
+export interface BackupData {
+  records: Record<string, Base[]>;
+  /** Yields every image in the backup; empty for part 1 backups. */
+  images: () => AsyncGenerator<{ id: string; mime: string; data: ArrayBuffer }>;
+  imageCount: number;
+}
+
+/** Opens a backup file and checks the password. Images are read later, while restoring. */
+export async function readBackup(file: Blob, password: string): Promise<BackupData> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (dec.decode(head) !== MAGIC) return readBackupV1(await file.text(), password);
+
+  const notOurs = () => new Error('This is not an Onco Command Centre backup file.');
+  const hlen = new DataView(await file.slice(4, 8).arrayBuffer()).getUint32(0);
+  if (hlen <= 0 || hlen > 1_000_000) throw notOurs();
+  const headerBytes = new Uint8Array(await file.slice(8, 8 + hlen).arrayBuffer());
+  let header: BackupHeader;
+  try {
+    header = JSON.parse(dec.decode(headerBytes));
+  } catch {
+    throw notOurs();
+  }
+  if (header.format !== 'onco-cc-backup' || header.version !== 2) throw notOurs();
+  const key = await deriveKey(password, fromB64(header.salt), header.iterations);
+
+  const readSection = async (offset: number): Promise<{ plain: ArrayBuffer; next: number } | null> => {
+    if (offset >= file.size) return null;
+    const len = new DataView(await file.slice(offset, offset + 4).arrayBuffer()).getUint32(0);
+    const iv = new Uint8Array(await file.slice(offset + 4, offset + 16).arrayBuffer());
+    const ct = await file.slice(offset + 16, offset + 16 + len).arrayBuffer();
+    if (ct.byteLength !== len) throw new Error('The backup file is incomplete (it may not have finished uploading or downloading).');
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: headerBytes }, key, ct);
+    return { plain, next: offset + 16 + len };
+  };
+
+  const first = 8 + hlen;
+  let sec0;
+  try {
+    sec0 = await readSection(first);
+  } catch (e) {
+    if ((e as Error).message.startsWith('The backup file is incomplete')) throw e;
+    throw new Error('Wrong backup password, or the file is damaged.');
+  }
+  if (!sec0) throw notOurs();
+  const records = JSON.parse(dec.decode(sec0.plain)) as Record<string, Base[]>;
+  const start = sec0.next;
+
+  async function* images() {
+    let off = start;
+    for (;;) {
+      let s;
+      try {
+        s = await readSection(off);
+      } catch (e) {
+        if ((e as Error).message.startsWith('The backup file is incomplete')) throw e;
+        throw new Error('The backup file is damaged (an image could not be read).');
+      }
+      if (!s) return;
+      const b = new Uint8Array(s.plain);
+      const il = (b[0] << 8) | b[1];
+      const id = dec.decode(b.subarray(2, 2 + il));
+      const ml = (b[2 + il] << 8) | b[3 + il];
+      const mime = dec.decode(b.subarray(4 + il, 4 + il + ml));
+      yield { id, mime, data: s.plain.slice(4 + il + ml) };
+      off = s.next;
+    }
+  }
+  return { records, images, imageCount: header.blobs };
+}
+
+async function readBackupV1(text: string, password: string): Promise<BackupData> {
+  let file: BackupFileV1;
+  try {
+    file = JSON.parse(text) as BackupFileV1;
+  } catch {
+    throw new Error('This is not an Onco Command Centre backup file.');
+  }
   if (file.format !== 'onco-cc-backup') throw new Error('This is not an Onco Command Centre backup file.');
   const key = await deriveKey(password, fromB64(file.salt), file.iterations);
+  let records: Record<string, Base[]>;
   try {
-    return await decryptJSON<Record<string, Base[]>>(key, file);
+    records = await decryptJSON<Record<string, Base[]>>(key, file);
   } catch {
     throw new Error('Wrong backup password, or the file is damaged.');
   }
+  // eslint-disable-next-line require-yield
+  async function* images(): AsyncGenerator<{ id: string; mime: string; data: ArrayBuffer }> {
+    return;
+  }
+  return { records, images, imageCount: 0 };
 }
 
-/** Replaces everything on this device with the backup's contents, keeping the current PIN. */
-export async function restoreBackup(data: Record<string, Base[]>) {
-  if (!dataKey) throw new Error('App is locked');
-  await tx('records', 'readwrite', (s) => void s.clear());
-  TABLES.forEach((t) => cache.set(t, new Map()));
-  for (const t of TABLES) {
-    for (const rec of data[t] || []) await writeRaw(t, rec);
+/**
+ * Replaces everything on this device with the backup's contents, keeping the current PIN.
+ * Every image is checked first, so a damaged file stops before anything is erased.
+ */
+async function verifyImages(data: BackupData, onProgress?: (msg: string) => void) {
+  let n = 0;
+  for await (const _img of data.images()) {
+    n++;
+    if (n % 10 === 0) onProgress?.(`Checking images ${n} of ${data.imageCount}…`);
   }
-  await audit('settings', 'restore', 'import', undefined, Object.fromEntries(TABLES.map((t) => [t, (data[t] || []).length])));
+}
+
+export async function restoreBackup(data: BackupData, onProgress?: (msg: string) => void, checked = false) {
+  if (!dataKey) throw new Error('App is locked');
+  if (!checked && data.imageCount > 0) await verifyImages(data, onProgress);
+  onProgress?.('Restoring records…');
+  await tx('records', 'readwrite', (s) => void s.clear());
+  await tx('blobs', 'readwrite', (s) => void s.clear());
+  clearBlobUrls();
+  TABLES.forEach((t) => cache.set(t, new Map()));
+  const recs = data.records;
+  for (const t of TABLES) {
+    for (const rec of recs[t] || []) await writeRaw(t, rec);
+  }
+  let n = 0;
+  for await (const img of data.images()) {
+    await putBlob(img.data, img.mime, img.id);
+    n++;
+    if (n % 10 === 0) onProgress?.(`Restoring images ${n} of ${data.imageCount}…`);
+  }
+  await audit('settings', 'restore', 'import', undefined, { ...Object.fromEntries(TABLES.map((t) => [t, (recs[t] || []).length])), images: n });
   notify();
 }
 
 /** First-run restore: set a new PIN, then load the backup. */
-export async function setupFromBackup(pin: string, data: Record<string, Base[]>) {
-  const s = (data.settings?.[0] as Settings | undefined)?.doctor_name || 'Doctor';
+export async function setupFromBackup(pin: string, data: BackupData, onProgress?: (msg: string) => void) {
+  const s = (data.records.settings?.[0] as Settings | undefined)?.doctor_name || 'Doctor';
+  if (data.imageCount > 0) await verifyImages(data, onProgress);
   await setup(pin, s);
-  await restoreBackup(data);
+  await restoreBackup(data, onProgress, true);
 }

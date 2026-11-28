@@ -3,7 +3,8 @@ import { all, get } from '../db';
 import { FOLLOWUP_CHIPS } from '../data';
 import { FollowUp } from '../types';
 import { Empty, Header, phoneLink, useNav, useStore, whatsappLink } from '../ui';
-import { addDays, ageSex, bucketOf, diagnosisText, fmtDate, fmtShort, patientVisits, primaryDiagnosis, relDays, setFollowUpStatus, today } from '../util';
+import { addDays, ageSex, bucketOf, diagnosisText, dueTasks, fmtDate, fmtShort, patientVisits, primaryDiagnosis, relDays, setFollowUpStatus, today } from '../util';
+import { ReminderList } from './Reminders';
 
 const FILTERS = [
   { key: 'calls', label: 'Due + overdue' },
@@ -18,6 +19,26 @@ export function FollowUps({ filter = 'calls' }: { filter?: string }) {
   useStore();
   const nav = useNav();
   const [f, setF] = useState(filter);
+  const reminders = f === 'reminders';
+  const nDue = dueTasks().length;
+  const seg = (
+    <div className="seg">
+      <button className={!reminders ? 'on' : ''} onClick={() => { setF('calls'); nav.replace({ name: 'followups', filter: 'calls' }); }}>
+        Follow-ups
+      </button>
+      <button className={reminders ? 'on' : ''} onClick={() => { setF('reminders'); nav.replace({ name: 'followups', filter: 'reminders' }); }}>
+        Reminders{nDue ? ` (${nDue})` : ''}
+      </button>
+    </div>
+  );
+  if (reminders)
+    return (
+      <div className="screen">
+        <Header title="Reminders" back={false} />
+        {seg}
+        <ReminderList />
+      </div>
+    );
   const items = all('follow_ups')
     .filter((x) => {
       const open = ['Due', 'Contacted', 'Booked', 'Rescheduled'].includes(x.status);
@@ -36,6 +57,7 @@ export function FollowUps({ filter = 'calls' }: { filter?: string }) {
   return (
     <div className="screen">
       <Header title="Follow-ups" sub={`${items.length} patient${items.length === 1 ? '' : 's'}`} back={false} />
+      {seg}
       <div className="filters">
         {FILTERS.map((x) => (
           <button key={x.key} className={'chip' + (f === x.key ? ' on' : '')} onClick={() => { setF(x.key); nav.replace({ name: 'followups', filter: x.key }); }}>

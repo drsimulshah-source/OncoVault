@@ -24,6 +24,12 @@ export function More() {
             <div className="row-sub">{s.last_backup_at ? `Last backup ${fmtDate(s.last_backup_at.slice(0, 10))}` : 'No backup yet'}</div>
           </div>
         </button>
+        <button className="row" onClick={() => nav.go({ name: 'followups', filter: 'reminders' })}>
+          <div className="row-main">
+            <div className="row-title">⏰ Reminders</div>
+            <div className="row-sub">HPR pending, drain and suture removal, MDT, calls</div>
+          </div>
+        </button>
         <button className="row" onClick={() => lock()}>
           <div className="row-main">
             <div className="row-title">🔒 Lock now</div>
@@ -66,12 +72,12 @@ export function More() {
       </div>
       <div className="card small">
         <strong>About this app</strong>
-        <p>Version 0.1 (part 1). All patient data is encrypted and stays on this phone. The app sends nothing to any server; the only copy that leaves is the encrypted backup you save.</p>
+        <p>Version 0.2 (part 2). All patient data, photos and reports is encrypted and stays on this phone. The app sends nothing to any server; the only copy that leaves is the encrypted backup you save.</p>
         <p>
           Storage: {usage || 'unknown'} · {persisted === true ? 'protected from automatic clearing' : persisted === false ? 'not yet marked as protected (install the app to your home screen)' : 'status unknown'}
         </p>
         <p>
-          {all('patients').length} patients · {all('opd_visits').length} visits · {all('follow_ups').length} follow-ups
+          {all('patients').length} patients · {all('opd_visits').length} visits · {all('follow_ups').length} follow-ups · {all('photos').length} photos · {all('documents').length} reports · {all('hpr_reports').length} HPRs
         </p>
       </div>
     </div>
@@ -165,8 +171,8 @@ export function BackupScreen() {
     if (confirmText !== 'REPLACE') return setMsg('Type REPLACE to confirm.');
     setBusy(true);
     try {
-      const data = await readBackup(await file.text(), rpw || s.backup_password || '');
-      await restoreBackup(data);
+      const data = await readBackup(file, rpw || s.backup_password || '');
+      await restoreBackup(data, setMsg);
       nav.toast('Backup restored');
       nav.replace({ name: 'today' });
     } catch (e) {
@@ -183,12 +189,12 @@ export function BackupScreen() {
         <p>
           {age === null ? 'You have not made a backup yet.' : `Last backup: ${fmtDate(s.last_backup_at!.slice(0, 10))} (${age === 0 ? 'today' : `${age} day${age > 1 ? 's' : ''} ago`}).`}
         </p>
-        <p className="small muted">The backup is one file, encrypted on this phone with your backup password. Google can store it but cannot read it.</p>
+        <p className="small muted">The backup is one file, encrypted on this phone with your backup password. It holds every record, photo and report page. Google can store it but cannot read it.</p>
         <button className="btn primary block big" disabled={busy} onClick={backup}>
-          {busy ? 'Encrypting…' : '💾 Back up now'}
+          {busy ? 'Encrypting… (photos take a little longer)' : '💾 Back up now'}
         </button>
         <p className="hint">On the share screen, choose <b>Drive</b> and save into a folder such as “OncoCC backups”. Keep a few old backups; they are small.</p>
-        {msg && <p className="note">{msg}</p>}
+        {msg && !busy && <p className="note">{msg}</p>}
       </div>
 
       <div className="card">
@@ -222,6 +228,7 @@ export function BackupScreen() {
         <Field label="Type REPLACE to confirm">
           <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoCapitalize="characters" />
         </Field>
+        {busy && msg && <p className="note">{msg}</p>}
         <button className="btn danger block" disabled={busy} onClick={restore}>
           Restore and replace
         </button>
@@ -247,7 +254,8 @@ export function AuditScreen() {
   const items = all('audit_log')
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, 300);
-  const label = (t: string) => ({ patients: 'Patient', opd_visits: 'OPD visit', follow_ups: 'Follow-up', diagnoses: 'Diagnosis', stagings: 'Stage', settings: 'App', hospitals: 'Hospital' })[t] || t;
+  const label = (t: string) =>
+    ({ patients: 'Patient', opd_visits: 'OPD visit', follow_ups: 'Follow-up', diagnoses: 'Diagnosis', stagings: 'Stage', settings: 'App', hospitals: 'Hospital', photos: 'Photo', documents: 'Report', hpr_reports: 'HPR', tasks: 'Reminder' })[t] || t;
   return (
     <div className="screen">
       <Header title="Audit log" sub="Most recent 300 changes" />

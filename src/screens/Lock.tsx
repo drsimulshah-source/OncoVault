@@ -86,6 +86,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
   const [bpw2, setBpw2] = useState('');
   const [ack, setAck] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -111,8 +112,8 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
     if (!pinOk) return setErr('Choose a 6-digit PIN for this phone, entered the same twice.');
     setBusy(true);
     try {
-      const data = await readBackup(await file.text(), bpw);
-      await setupFromBackup(pin, data);
+      const data = await readBackup(file, bpw);
+      await setupFromBackup(pin, data, setProgress);
       await updateSettings({ backup_password: bpw });
       onDone();
     } catch (e) {
@@ -173,6 +174,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
           </label>
           <PinFields pin={pin} setPin={setPin} pin2={pin2} setPin2={setPin2} />
           {err && <p className="err">{err}</p>}
+          {busy && progress && <p className="note">{progress}</p>}
           <button className="btn primary block" disabled={busy} onClick={restore}>
             {busy ? 'Restoring…' : 'Restore onto this phone'}
           </button>

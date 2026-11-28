@@ -12,6 +12,14 @@ copy that leaves the phone is an encrypted backup file the user saves to their o
 - Follow-ups and call list with outcomes, Today screen
 - Encrypted backup (share to Google Drive) and restore; audit log
 
+## Part 2
+- Clinical photographs from an in-app camera (patient name shown while shooting), kept encrypted in the app, never in the phone gallery; photo timeline by site, full-screen zoom, side-by-side compare
+- Report capture: photograph pages or open a PDF; text is read on the phone (Tesseract for photos, the PDF's own text for PDFs)
+- HPR entry with fields by cancer site; values read from the report are marked "machine-read, verify"; saving adds a pathological stage and closes "HPR pending"
+- Reminders (HPR pending, drain/suture removal, MDT, calls…) on Today and in Follow-ups
+- Backup format v2 (binary, includes all images); part 1 backups still restore
+- A Content Security Policy stops the app from contacting any other site
+
 ## Develop
     npm install
     npm run dev      # local development
