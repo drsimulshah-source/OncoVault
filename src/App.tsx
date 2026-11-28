@@ -13,6 +13,9 @@ import { PhotoCompare, PhotoNew, PhotoScreen } from './screens/Photos';
 import { ReportNew, ReportScreen } from './screens/Reports';
 import { HprScreen } from './screens/Hpr';
 import { dueTasks, openFollowUps, today } from './util';
+import { installUpdate, onUpdate, updateReady } from './update';
+import { prepareReader } from './ocr';
+import { OperationScreen, Logbook } from './screens/Operations';
 
 type Phase = 'loading' | 'setup' | 'locked' | 'open';
 
@@ -39,6 +42,13 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
+
+  // A new version installs at once while nothing is open; otherwise the user taps the update bar.
+  const [upd, setUpd] = useState(updateReady());
+  useEffect(() => onUpdate(() => setUpd(true)), []);
+  useEffect(() => {
+    if (upd && phase !== 'open') installUpdate();
+  }, [upd, phase]);
 
   if (phase === 'loading') return <div className="lock" />;
   if (phase === 'setup')
@@ -78,6 +88,12 @@ function useBadge() {
 
 function Shell() {
   useBadge();
+  const [upd, setUpd] = useState(updateReady());
+  useEffect(() => onUpdate(() => setUpd(true)), []);
+  useEffect(() => {
+    const t = setTimeout(() => prepareReader(), 4000);
+    return () => clearTimeout(t);
+  }, []);
   const [stack, setStack] = useState<Route[]>([{ name: 'today' }]);
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef<number>(0);
@@ -128,7 +144,7 @@ function Shell() {
       screen = <PatientPage key={route.id} id={route.id} tab={route.tab} />;
       break;
     case 'visit':
-      screen = <VisitScreen key={route.visitId || route.patientId} patientId={route.patientId} visitId={route.visitId} />;
+      screen = <VisitScreen key={route.visitId || route.patientId} patientId={route.patientId} visitId={route.visitId} scan={route.scan} />;
       break;
     case 'diagnosis':
       screen = <DiagnosisScreen key={route.diagnosisId || 'new'} patientId={route.patientId} diagnosisId={route.diagnosisId} />;
@@ -144,6 +160,12 @@ function Shell() {
       break;
     case 'audit':
       screen = <AuditScreen />;
+      break;
+    case 'operation':
+      screen = <OperationScreen key={route.id || 'new'} patientId={route.patientId} id={route.id} scan={route.scan} />;
+      break;
+    case 'logbook':
+      screen = <Logbook />;
       break;
     case 'photo-new':
       screen = <PhotoNew patientId={route.patientId} />;
@@ -188,6 +210,11 @@ function Shell() {
           <span>☰</span>More
         </button>
       </nav>
+      {upd && (
+        <button className="update-bar" onClick={() => installUpdate()}>
+          <b>New version ready.</b> Save what you are typing, then tap here to install.
+        </button>
+      )}
       {toastMsg && <div className="toast">{toastMsg}</div>}
     </NavCtx.Provider>
   );

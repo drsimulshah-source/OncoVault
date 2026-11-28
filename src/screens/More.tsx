@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { all, changePin, lock, makeBackup, readBackup, restoreBackup, settings, updateSettings } from '../db';
 import { Field, Header, useNav, useStore } from '../ui';
 import { daysBetween, fmtDate, today } from '../util';
+import { checkForUpdate } from '../update';
+import { prepareReader } from '../ocr';
 
 export function More() {
   useStore();
@@ -9,7 +11,10 @@ export function More() {
   const s = settings();
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [usage, setUsage] = useState('');
+  const [reader, setReader] = useState<boolean | null>(null);
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
+    prepareReader().then(setReader);
     navigator.storage?.persisted?.().then(setPersisted).catch(() => setPersisted(null));
     navigator.storage?.estimate?.().then((e) => e.usage != null && setUsage(`${(e.usage / 1024 / 1024).toFixed(1)} MB used`));
   }, []);
@@ -28,6 +33,12 @@ export function More() {
           <div className="row-main">
             <div className="row-title">⏰ Reminders</div>
             <div className="row-sub">HPR pending, drain and suture removal, MDT, calls</div>
+          </div>
+        </button>
+        <button className="row" onClick={() => nav.go({ name: 'logbook' })}>
+          <div className="row-main">
+            <div className="row-title">🔪 Operation log</div>
+            <div className="row-sub">{all('surgeries').length} operations</div>
           </div>
         </button>
         <button className="row" onClick={() => lock()}>
@@ -72,7 +83,20 @@ export function More() {
       </div>
       <div className="card small">
         <strong>About this app</strong>
-        <p>Version 0.2 (part 2). All patient data, photos and reports is encrypted and stays on this phone. The app sends nothing to any server; the only copy that leaves is the encrypted backup you save.</p>
+        <p>Version {__APP_VERSION__}. All patient data, photos and reports are encrypted and stay on this phone. The app sends nothing to any server; the only copy that leaves is the encrypted backup you save.</p>
+        <p>Text reader: {reader === null ? 'checking…' : reader ? 'stored on this phone, works offline' : 'downloading in the background (needs internet once)'}</p>
+        <button
+          className="btn block"
+          disabled={checking}
+          onClick={async () => {
+            setChecking(true);
+            const found = await checkForUpdate();
+            setChecking(false);
+            nav.toast(found ? 'New version found. Tap the bar at the bottom to install.' : navigator.onLine ? 'You have the latest version.' : 'No internet. Try again later.');
+          }}
+        >
+          {checking ? 'Checking…' : 'Check for updates'}
+        </button>
         <p>
           Storage: {usage || 'unknown'} · {persisted === true ? 'protected from automatic clearing' : persisted === false ? 'not yet marked as protected (install the app to your home screen)' : 'status unknown'}
         </p>
@@ -255,7 +279,7 @@ export function AuditScreen() {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, 300);
   const label = (t: string) =>
-    ({ patients: 'Patient', opd_visits: 'OPD visit', follow_ups: 'Follow-up', diagnoses: 'Diagnosis', stagings: 'Stage', settings: 'App', hospitals: 'Hospital', photos: 'Photo', documents: 'Report', hpr_reports: 'HPR', tasks: 'Reminder' })[t] || t;
+    ({ patients: 'Patient', opd_visits: 'OPD visit', follow_ups: 'Follow-up', diagnoses: 'Diagnosis', stagings: 'Stage', settings: 'App', hospitals: 'Hospital', photos: 'Photo', documents: 'Report', hpr_reports: 'HPR', tasks: 'Reminder', surgeries: 'Operation' })[t] || t;
   return (
     <div className="screen">
       <Header title="Audit log" sub="Most recent 300 changes" />

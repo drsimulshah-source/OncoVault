@@ -100,3 +100,41 @@ export async function importPdf(file: Blob, onProgress?: (label: string) => void
   const text = texts.join('\n\n— page break —\n\n');
   return { pages, text: text.replace(/— page break —|\s/g, '').length > 40 ? text : '' };
 }
+
+async function readerFiles(): Promise<string[]> {
+  const { simd, relaxedSimd } = await import('wasm-feature-detect');
+  const core = (await relaxedSimd()) ? 'tesseract-core-relaxedsimd-lstm.wasm.js' : (await simd()) ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js';
+  return ['worker.min.js', core, 'eng.traineddata.gz'].map((f) => base() + 'ocr/' + f);
+}
+
+/** True when the text reader is stored on this phone and works without internet. */
+export async function readerReady(): Promise<boolean> {
+  try {
+    const c = await caches.open('ocr-reader-v1');
+    for (const u of await readerFiles()) if (!(await c.match(u))) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let preparing: Promise<boolean> | null = null;
+/** Downloads the text reader in the background once (about 7 MB), so it is ready offline. */
+export function prepareReader(): Promise<boolean> {
+  if (!preparing) {
+    preparing = (async () => {
+      if (await readerReady()) return true;
+      if (!navigator.serviceWorker?.controller) return false;
+      for (const u of await readerFiles()) {
+        const r = await fetch(u);
+        if (!r.ok) throw new Error('download failed');
+        await r.arrayBuffer();
+      }
+      return readerReady();
+    })().catch(() => {
+      preparing = null;
+      return false;
+    });
+  }
+  return preparing;
+}

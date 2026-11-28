@@ -26,6 +26,7 @@ export function Today() {
   const callList = [...overdue, ...dueToday].sort((a, b) => a.due_date.localeCompare(b.due_date));
   const reminders = dueTasks();
   const unverified = all('hpr_reports').filter((h) => !h.verified);
+  const opsToCheck = all('surgeries').filter((o) => o.machine_read?.length);
   const recent = [...todays].sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   return (
@@ -104,10 +105,26 @@ export function Today() {
         )}
       </section>
 
-      {unverified.length > 0 && (
+      {unverified.length + opsToCheck.length > 0 && (
         <section>
-          <h2 className="sec">Needs your review ({unverified.length})</h2>
+          <h2 className="sec">Needs your review ({unverified.length + opsToCheck.length})</h2>
           <div className="list">
+            {opsToCheck.slice(0, 8).map((o) => {
+              const p = get('patients', o.patient_id);
+              if (!p) return null;
+              return (
+                <button key={o.id} className="row" onClick={() => nav.go({ name: 'operation', patientId: p.id, id: o.id })}>
+                  <div className="row-main">
+                    <div className="row-title">
+                      Operation notes to check · {p.name} <span className="muted">{ageSex(p)}</span>
+                    </div>
+                    <div className="row-sub">
+                      {o.procedure} · {fmtDate(o.date)}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
             {unverified.slice(0, 8).map((h) => {
               const p = get('patients', h.patient_id);
               if (!p) return null;

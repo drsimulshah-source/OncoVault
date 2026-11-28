@@ -3,6 +3,8 @@ import { all, get, now, put, settings, uid } from '../db';
 import { FOLLOWUP_CHIPS, INVESTIGATIONS, STATUSES, TEMPLATES } from '../data';
 import { OpdVisit, PatientStatus } from '../types';
 import { Chips, Empty, Field, Header, useNav, useStore } from '../ui';
+import { parseOpd } from '../notesParse';
+import { MR, saveScan, ScanCard, ScanResult } from './Scan';
 import { addDays, ageSex, diagnosisText, fmtDate, latestStaging, patientVisits, primaryDiagnosis, saveVisit, stageText, today } from '../util';
 
 type TextKey = 'chief_complaint' | 'history' | 'examination' | 'assessment' | 'differential' | 'investigations_reviewed' | 'plan' | 'surgery_advised' | 'referral' | 'followup_advice' | 'notes';
@@ -23,7 +25,7 @@ const EXTRA: { k: TextKey; label: string; rows: number }[] = [
   { k: 'notes', label: 'Notes', rows: 2 }
 ];
 
-export function VisitScreen({ patientId, visitId }: { patientId: string; visitId?: string }) {
+export function VisitScreen({ patientId, visitId, scan: openScan }: { patientId: string; visitId?: string; scan?: boolean }) {
   useStore();
   const nav = useNav();
   const p = get('patients', patientId);
@@ -42,11 +44,50 @@ export function VisitScreen({ patientId, visitId }: { patientId: string; visitId
   const [otherInv, setOtherInv] = useState('');
   const [status, setStatus] = useState<PatientStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [scan, setScan] = useState<ScanResult | null>(null);
+  const [scanNote, setScanNote] = useState('');
   if (!p) return <Empty>Patient not found.</Empty>;
 
   const primary = primaryDiagnosis(patientId);
   const last = patientVisits(patientId).find((x) => x.id !== visitId);
-  const set = (k: keyof OpdVisit, val: unknown) => setV((x) => ({ ...x, [k]: val }));
+  const set = (k: keyof OpdVisit, val: unknown) => setV((x) => ({ ...x, [k]: val, machine_read: (x.machine_read || []).filter((m) => m !== k) }));
+  const mr = new Set(v.machine_read || []);
+
+  const onScan = (r: ScanResult) => {
+    setScan(r);
+    const g = parseOpd(r.text);
+    const filled: string[] = [];
+    const next: Partial<OpdVisit> = { ...v };
+    for (const [k, val] of Object.entries(g.fields)) {
+      const key = k as TextKey;
+      if (val && !v[key]) {
+        next[key] = val;
+        filled.push(key);
+      }
+    }
+    const inv = g.investigations.filter((i) => !(v.investigations_advised || []).includes(i));
+    if (inv.length) {
+      next.investigations_advised = [...(v.investigations_advised || []), ...inv];
+      filled.push('investigations_advised');
+    }
+    if (!filled.length && r.text.trim() && !v.notes) {
+      next.notes = r.text.trim();
+      filled.push('notes');
+    }
+    next.machine_read = [...new Set([...(v.machine_read || []), ...filled])];
+    setV(next);
+    if (g.otherInvestigations.length && !otherInv) setOtherInv(g.otherInvestigations.join(', '));
+    if (g.followupDays && !fuDate) setFuDate(addDays(v.date || today(), g.followupDays));
+    if (filled.some((k) => EXTRA.some((e) => e.k === k))) setShowExtra(true);
+    const n = filled.length;
+    setScanNote(
+      !r.text.trim()
+        ? 'No text could be read from this photo. Type or dictate instead; the photo is still kept with the visit.'
+        : n === 1 && filled[0] === 'notes'
+          ? 'The text was read, but no headings like C/o, O/E, Impression or Plan were found, so it went into Notes.'
+          : `${n} box${n === 1 ? '' : 'es'} filled from the photo${g.followupDays ? ', and the follow-up date' : ''}. Check each marked box.`
+    );
+  };
 
   const applyTemplate = (name: string) => {
     const t = TEMPLATES.find((x) => x.name === name);
@@ -74,8 +115,10 @@ export function VisitScreen({ patientId, visitId }: { patientId: string; visitId
       date: v.date || today(),
       visit_type: v.visit_type || 'New',
       investigations_advised: inv,
-      next_followup: fuDate
+      next_followup: fuDate,
+      machine_read: v.machine_read?.length ? v.machine_read : undefined
     };
+    if (scan && !rec.document_id) rec.document_id = await saveScan(patientId, 'OPD notes', rec.date, scan);
     await saveVisit(rec, fuDate ? { date: fuDate, reason: fuReason || 'Follow-up' } : undefined);
     const newStatus = status || (p.status === 'New OPD' && inv.length ? 'Workup ongoing' : undefined);
     if (newStatus && newStatus !== p.status) await put('patients', { ...p, status: newStatus });
@@ -95,6 +138,9 @@ export function VisitScreen({ patientId, visitId }: { patientId: string; visitId
           {last && ` · last seen ${fmtDate(last.date)}`}
         </div>
       </div>
+
+      {!existing && <ScanCard patient={p} kind="OPD notes" title="OPD sheet" autoOpen={openScan} onResult={onScan} />}
+      {scanNote && <p className="note">{scanNote}</p>}
 
       {last?.plan && !existing && (
         <details className="lastplan">
@@ -132,15 +178,19 @@ export function VisitScreen({ patientId, visitId }: { patientId: string; visitId
         <p className="hint">🎤 To dictate, tap the microphone on your keyboard inside any box.</p>
 
         {MAIN.map((f) => (
-          <Field key={f.k} label={f.label}>
-            <textarea rows={f.rows} value={(v[f.k] as string) || ''} onChange={(e) => set(f.k, e.target.value)} />
-          </Field>
+          <MR key={f.k} on={mr.has(f.k)}>
+            <Field label={f.label}>
+              <textarea rows={mr.has(f.k) ? Math.max(f.rows, 3) : f.rows} value={(v[f.k] as string) || ''} onChange={(e) => set(f.k, e.target.value)} />
+            </Field>
+          </MR>
         ))}
 
-        <Field label="Investigations advised" group>
-          <Chips options={INVESTIGATIONS} value={v.investigations_advised} onChange={(x) => set('investigations_advised', x)} multi />
-          <input placeholder="Other (comma separated)" value={otherInv} onChange={(e) => setOtherInv(e.target.value)} />
-        </Field>
+        <MR on={mr.has('investigations_advised')}>
+          <Field label="Investigations advised" group>
+            <Chips options={INVESTIGATIONS} value={v.investigations_advised} onChange={(x) => set('investigations_advised', x)} multi />
+            <input placeholder="Other (comma separated)" value={otherInv} onChange={(e) => setOtherInv(e.target.value)} />
+          </Field>
+        </MR>
 
         {!showExtra ? (
           <button className="btn ghost block" onClick={() => setShowExtra(true)}>
@@ -148,9 +198,11 @@ export function VisitScreen({ patientId, visitId }: { patientId: string; visitId
           </button>
         ) : (
           EXTRA.map((f) => (
-            <Field key={f.k} label={f.label}>
-              <textarea rows={f.rows} value={(v[f.k] as string) || ''} onChange={(e) => set(f.k, e.target.value)} />
-            </Field>
+            <MR key={f.k} on={mr.has(f.k)}>
+              <Field label={f.label}>
+                <textarea rows={mr.has(f.k) ? Math.max(f.rows, 3) : f.rows} value={(v[f.k] as string) || ''} onChange={(e) => set(f.k, e.target.value)} />
+              </Field>
+            </MR>
           ))
         )}
 

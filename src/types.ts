@@ -95,6 +95,9 @@ export interface OpdVisit extends Base {
   followup_advice?: string;
   notes?: string;
   next_followup?: string;
+  /** Photo of the OPD sheet this visit was filled from, kept as a report. */
+  document_id?: string;
+  machine_read?: string[];
 }
 
 export type FollowUpStatus = 'Due' | 'Contacted' | 'Booked' | 'Done' | 'Rescheduled' | 'Lost';
@@ -151,7 +154,7 @@ export interface Photo extends Base, ImageRef {
   description?: string;
 }
 
-export type ReportKind = 'HPR' | 'FNAC' | 'CT' | 'MRI' | 'PET-CT' | 'USG' | 'Mammogram' | 'Endoscopy' | 'Bloods' | 'Discharge summary' | 'Referral letter' | 'Other';
+export type ReportKind = 'OPD notes' | 'Operative notes' | 'HPR' | 'FNAC' | 'CT' | 'MRI' | 'PET-CT' | 'USG' | 'Mammogram' | 'Endoscopy' | 'Bloods' | 'Discharge summary' | 'Referral letter' | 'Other';
 
 /** A captured report: one or more page images, and the text read from them on the phone. */
 export interface ReportDoc extends Base {
@@ -226,6 +229,35 @@ export interface Task extends Base {
   history?: { at: string; action: string }[];
 }
 
+export type SurgeryRole = 'Primary surgeon' | 'Assisted' | 'Supervised' | 'Joint';
+
+/** One operation in the operative logbook. */
+export interface Surgery extends Base {
+  patient_id: string;
+  diagnosis_id?: string;
+  date: string;
+  hospital?: string;
+  procedure: string;
+  indication?: string;
+  role?: SurgeryRole;
+  urgency?: 'Elective' | 'Emergency';
+  anaesthesia?: string;
+  approach?: string;
+  neck_dissection?: string;
+  reconstruction?: string;
+  findings?: string;
+  steps?: string;
+  blood_loss_ml?: string;
+  duration_min?: string;
+  drains?: string;
+  specimen?: string;
+  complications?: string;
+  notes?: string;
+  document_id?: string;
+  machine_read?: string[];
+  verified?: boolean;
+}
+
 export interface Tables {
   patients: Patient;
   diagnoses: Diagnosis;
@@ -237,6 +269,7 @@ export interface Tables {
   documents: ReportDoc;
   hpr_reports: HprReport;
   tasks: Task;
+  surgeries: Surgery;
   audit_log: AuditEntry;
   settings: Settings;
 }
@@ -253,6 +286,7 @@ export const TABLES: TableName[] = [
   'documents',
   'hpr_reports',
   'tasks',
+  'surgeries',
   'audit_log',
   'settings'
 ];

@@ -44,7 +44,7 @@ export function Patients({ q: initial = '' }: { q?: string }) {
         ) : (
           <div className="list">
             {hits.map((h, i) => (
-              <button key={i} className="row" onClick={() => nav.go(h.docId ? { name: 'report', id: h.docId } : { name: 'patient', id: h.patient.id, tab: h.kind === 'HPR' ? 'reports' : undefined })}>
+              <button key={i} className="row" onClick={() => nav.go(h.opId ? { name: 'operation', patientId: h.patient.id, id: h.opId } : h.docId ? { name: 'report', id: h.docId } : { name: 'patient', id: h.patient.id, tab: h.kind === 'HPR' ? 'reports' : undefined })}>
                 <div className="row-main">
                   <div className="row-title">{h.label}</div>
                   <div className="row-sub">{h.sub}</div>

@@ -184,7 +184,8 @@ export function bucketOf(f: FollowUp): Bucket {
 
 // ---------- Search ----------
 export interface SearchHit {
-  kind: 'Patient' | 'Visit' | 'HPR' | 'Report';
+  kind: 'Patient' | 'Visit' | 'HPR' | 'Report' | 'Operation';
+  opId?: string;
   patient: Patient;
   label: string;
   sub: string;
@@ -221,6 +222,12 @@ export function search(q: string): SearchHit[] {
     if (!p) continue;
     const hay = norm(['hpr', h.histology, h.specimen, h.specimen_type, h.report_no, h.lab, h.pt && `pt${h.pt}`, h.pn && `pn${h.pn}`, h.comments, h.biomarkers, h.molecular].join(' '));
     if (terms.every((t) => hay.includes(t))) hits.push({ kind: 'HPR', patient: p, label: `${p.name} — HPR ${fmtDate(h.date)}`, sub: h.histology || h.specimen || '' });
+  }
+  for (const o of all('surgeries')) {
+    const p = pmap.get(o.patient_id);
+    if (!p) continue;
+    const hay = norm(['operation surgery', o.procedure, o.hospital, o.indication, o.neck_dissection, o.reconstruction, o.findings, o.specimen, fmtDate(o.date)].join(' '));
+    if (terms.every((t) => hay.includes(t))) hits.push({ kind: 'Operation', patient: p, opId: o.id, label: `${p.name} — ${o.procedure}`, sub: fmtDate(o.date) });
   }
   for (const d of all('documents')) {
     const p = pmap.get(d.patient_id);

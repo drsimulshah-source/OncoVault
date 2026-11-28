@@ -117,6 +117,17 @@ export function PatientPage({ id, tab: initialTab }: { id: string; tab?: 'timeli
         .join('\n'),
       onClick: () => nav.go({ name: 'hpr', patientId: id, hprId: hr.id })
     });
+  for (const op of all('surgeries').filter((x) => x.patient_id === id))
+    items.push({
+      date: op.date,
+      at: op.created_at,
+      kind: 'Surgery',
+      title: `${op.procedure}${op.hospital ? ' · ' + op.hospital : ''}${op.machine_read?.length ? ' (verify)' : ''}`,
+      body: [op.role && `Role: ${op.role}`, op.neck_dissection && `Neck: ${op.neck_dissection}`, op.reconstruction && `Reconstruction: ${op.reconstruction}`, op.findings && `Findings: ${op.findings}`, op.blood_loss_ml && `Blood loss: ${op.blood_loss_ml} ml`, op.duration_min && `Duration: ${op.duration_min} min`, op.drains && `Drains: ${op.drains}`, op.complications && `Complications: ${op.complications}`]
+        .filter(Boolean)
+        .join('\n'),
+      onClick: () => nav.go({ name: 'operation', patientId: id, id: op.id })
+    });
   for (const tk of tasks)
     items.push({ date: tk.status === 'Done' && tk.done_at ? tk.done_at.slice(0, 10) : tk.due_date, at: tk.created_at, kind: 'Reminder', title: `${taskTitle(tk)} — ${tk.status}`, body: (tk.history || []).map((h) => `${fmtDate(h.at.slice(0, 10))}: ${h.action}`).join('\n') });
   items.sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
@@ -158,9 +169,12 @@ export function PatientPage({ id, tab: initialTab }: { id: string; tab?: 'timeli
         {p.private_note && <div className="private">🔒 {p.private_note}</div>}
       </div>
 
-      <div className="actions6">
+      <div className="actions8">
         <button className="act primary" onClick={() => nav.go({ name: 'visit', patientId: id })}>
           <span>🩺</span>OPD visit
+        </button>
+        <button className="act" onClick={() => nav.go({ name: 'visit', patientId: id, scan: true })}>
+          <span>📷</span>OPD from photo
         </button>
         <button className="act" onClick={() => nav.go({ name: 'diagnosis', patientId: id, diagnosisId: primary?.id })}>
           <span>🧬</span>Diagnosis
@@ -169,10 +183,13 @@ export function PatientPage({ id, tab: initialTab }: { id: string; tab?: 'timeli
           <span>📅</span>Follow-up
         </button>
         <button className="act" onClick={() => nav.go({ name: 'photo-new', patientId: id })}>
-          <span>📷</span>Photo
+          <span>🖼️</span>Clinical photo
         </button>
         <button className="act" onClick={() => nav.go({ name: 'report-new', patientId: id })}>
           <span>📄</span>Report / HPR
+        </button>
+        <button className="act" onClick={() => nav.go({ name: 'operation', patientId: id })}>
+          <span>🔪</span>Operation
         </button>
         <button className={'act' + (remOpen ? ' on' : '')} onClick={() => { setRemOpen(!remOpen); setFuOpen(false); }}>
           <span>⏰</span>Reminder
