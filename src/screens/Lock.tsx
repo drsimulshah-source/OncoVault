@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { lockoutRemainingMs, readBackup, setup, setupFromBackup, unlock, updateSettings } from '../db';
+import { bioEnabled, lockedByHand, lockoutRemainingMs, readBackup, setup, setupFromBackup, unlock, unlockWithBio, updateSettings } from '../db';
 
 function PinPad({ value, onChange, onDone, length = 6 }: { value: string; onChange: (v: string) => void; onDone: (v: string) => void; length?: number }) {
   const press = (d: string) => {
@@ -37,10 +37,46 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
 
+  const [bio, setBio] = useState(false);
+
   useEffect(() => {
     const t = setInterval(async () => setWait(await lockoutRemainingMs()), 1000);
     lockoutRemainingMs().then(setWait);
     return () => clearInterval(t);
+  }, []);
+
+  const tryBio = async () => {
+    setMsg('');
+    setBusy(true);
+    const ok = await unlockWithBio();
+    setBusy(false);
+    if (ok) onUnlocked();
+    else setMsg('Fingerprint not used. Try again or enter your PIN.');
+  };
+
+  // Ask for the fingerprint straight away when the app opens; the PIN pad stays below.
+  useEffect(() => {
+    let live = true;
+    bioEnabled().then((on) => {
+      if (!live) return;
+      setBio(on);
+      if (on && !lockedByHand && document.visibilityState === 'visible') tryBio().then(() => setMsg(''));
+    });
+    // Coming back to the app after it locked itself in the background: ask again.
+    let asked = false;
+    const onShow = () => {
+      if (document.visibilityState !== 'visible' || asked || lockedByHand) return;
+      asked = true;
+      bioEnabled().then((on) => {
+        if (live && on) tryBio().then(() => setMsg(''));
+      });
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', onShow);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const tryPin = async (p: string) => {
@@ -70,6 +106,11 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
       ) : (
         <>
           <p className="lock-msg">{msg}</p>
+          {bio && (
+            <button className="btn primary bio-btn" onClick={tryBio}>
+              👆 Unlock with fingerprint
+            </button>
+          )}
           <PinPad value={pin} onChange={setPin} onDone={tryPin} />
         </>
       )}

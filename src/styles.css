@@ -283,3 +283,4 @@ input[type='checkbox'] { width: 22px; height: 22px; min-height: 0; flex: none; a
 .actions8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; }
 .actions8 .act { min-height: 66px; font-size: 12px; padding: 8px 2px; text-align: center; line-height: 1.2; }
 .actions8 .act span { font-size: 20px; }
+.bio-btn { width: 100%; max-width: 300px; margin-bottom: 8px; }

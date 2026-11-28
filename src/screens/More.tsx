@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { all, changePin, lock, makeBackup, readBackup, restoreBackup, settings, updateSettings } from '../db';
+import { all, bioAvailable, bioEnabled, disableBio, enableBio, changePin, lock, makeBackup, readBackup, restoreBackup, settings, updateSettings } from '../db';
 import { Field, Header, useNav, useStore } from '../ui';
 import { daysBetween, fmtDate, today } from '../util';
 import { checkForUpdate } from '../update';
@@ -41,7 +41,7 @@ export function More() {
             <div className="row-sub">{all('surgeries').length} operations</div>
           </div>
         </button>
-        <button className="row" onClick={() => lock()}>
+        <button className="row" onClick={() => lock(true)}>
           <div className="row-main">
             <div className="row-title">🔒 Lock now</div>
           </div>
@@ -53,6 +53,7 @@ export function More() {
           </div>
         </button>
       </div>
+      <BioSetting />
       <Security />
       <div className="card">
         <strong>Preferences</strong>
@@ -104,6 +105,75 @@ export function More() {
           {all('patients').length} patients · {all('opd_visits').length} visits · {all('follow_ups').length} follow-ups · {all('photos').length} photos · {all('documents').length} reports · {all('hpr_reports').length} HPRs
         </p>
       </div>
+    </div>
+  );
+}
+
+function BioSetting() {
+  const nav = useNav();
+  const [avail, setAvail] = useState<boolean | null>(null);
+  const [on, setOn] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [pin, setPin] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    bioAvailable().then(setAvail);
+    bioEnabled().then(setOn);
+  }, []);
+  if (avail === null) return null;
+  const turnOn = async () => {
+    setMsg('');
+    if (!/^\d{6}$/.test(pin)) return setMsg('Enter your 6-digit PIN.');
+    setBusy(true);
+    const r = await enableBio(pin);
+    setBusy(false);
+    if (r === 'ok') {
+      setOn(true);
+      setAsking(false);
+      setPin('');
+      nav.toast('Fingerprint unlock is on');
+    } else if (r === 'wrong-pin') setMsg('That PIN is not right.');
+    else if (r === 'cancelled') setMsg('Fingerprint setup was cancelled. Try again.');
+    else setMsg('This phone or browser cannot keep the data encrypted with a fingerprint, so it was not turned on. Keep using the PIN. Updating Chrome (Android) or iOS usually fixes this.');
+  };
+  return (
+    <div className="card">
+      <strong>👆 Unlock with fingerprint or Face ID</strong>
+      {!avail ? (
+        <p className="small muted">This phone has no fingerprint or face unlock that the app can use. Set one up in the phone's settings first, then come back here.</p>
+      ) : on ? (
+        <>
+          <p className="small muted">On. The app asks for your fingerprint when it opens. Your PIN still works.</p>
+          <button
+            className="btn block"
+            onClick={async () => {
+              await disableBio();
+              setOn(false);
+              nav.toast('Fingerprint unlock is off');
+            }}
+          >
+            Turn off
+          </button>
+        </>
+      ) : !asking ? (
+        <>
+          <p className="small muted">Your data stays encrypted: the fingerprint unlocks a protected copy of the key inside the phone's secure chip. The PIN stays as the backup.</p>
+          <button className="btn primary block" onClick={() => setAsking(true)}>
+            Turn on
+          </button>
+        </>
+      ) : (
+        <>
+          <Field label="Enter your PIN to turn it on">
+            <input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+          </Field>
+          <button className="btn primary block" disabled={busy} onClick={turnOn}>
+            {busy ? 'Waiting for fingerprint…' : 'Continue and touch the sensor'}
+          </button>
+        </>
+      )}
+      {msg && <p className="err">{msg}</p>}
     </div>
   );
 }
