@@ -134,6 +134,7 @@ export async function setup(pin: string, doctorName: string) {
   const vault: Vault = { salt: toB64(salt), iterations: PIN_ITERATIONS, ...w, created_at: new Date().toISOString() };
   await metaSet('vault', vault);
   await metaSet('failures', 0);
+  await metaSet('bio', null); // a new data key: any old fingerprint unlock no longer applies
   dataKey = await unwrapDataKey(w, wrapper);
   await loadAll();
   const settings: Settings = {
@@ -157,6 +158,140 @@ export async function unlock(pin: string): Promise<boolean> {
     dataKey = await unwrapDataKey(vault, wrapper);
   } catch {
     await registerFailure();
+    return false;
+  }
+  await metaSet('failures', 0);
+  await metaSet('lockout_until', 0);
+  await loadAll();
+  return true;
+}
+
+// ---------- Fingerprint / Face ID unlock ----------
+// Uses the phone's own passkey (WebAuthn) with the PRF extension: after a fingerprint or
+// face check, the phone's secure hardware returns a secret that only this app can get.
+// That secret wraps a copy of the data key, so the data stays encrypted exactly as with
+// the PIN; no key is ever stored unprotected. The PIN keeps working as the fallback.
+
+interface BioRecord {
+  credId: string;
+  prfSalt: string;
+  iv: string;
+  wrapped: string;
+  created_at: string;
+}
+
+const bioInfo = 'oncocc-bio-unlock-v1';
+
+async function prfKey(prf: ArrayBuffer): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey('raw', prf, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode(bioInfo), info: new TextEncoder().encode('wrap') },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['wrapKey', 'unwrapKey']
+  );
+}
+
+type PrfResults = { prf?: { enabled?: boolean; results?: { first?: ArrayBuffer | ArrayBufferView } } };
+const asBuf = (x: ArrayBuffer | ArrayBufferView): ArrayBuffer =>
+  x instanceof ArrayBuffer ? x : (x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength) as ArrayBuffer);
+
+async function prfFromPasskey(credId: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>): Promise<ArrayBuffer> {
+  const cred = (await navigator.credentials.get({
+    publicKey: {
+      challenge: randomBytes(32),
+      allowCredentials: [{ type: 'public-key', id: credId }],
+      userVerification: 'required',
+      timeout: 60_000,
+      extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs
+    }
+  })) as PublicKeyCredential | null;
+  const out = cred?.getClientExtensionResults() as PrfResults | undefined;
+  const first = out?.prf?.results?.first;
+  if (!first) throw new Error('nosupport');
+  return asBuf(first);
+}
+
+export async function bioAvailable(): Promise<boolean> {
+  try {
+    return !!window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch {
+    return false;
+  }
+}
+
+export async function bioEnabled(): Promise<boolean> {
+  return !!(await metaGet<BioRecord | null>('bio'));
+}
+
+export async function disableBio() {
+  await metaSet('bio', null);
+}
+
+/**
+ * Turns on fingerprint unlock. Needs the PIN once, to make the protected copy of the key.
+ * Returns 'ok', 'wrong-pin', 'cancelled' or 'unsupported'.
+ */
+export async function enableBio(pin: string): Promise<'ok' | 'wrong-pin' | 'cancelled' | 'unsupported'> {
+  const vault = await metaGet<Vault>('vault');
+  if (!vault) return 'wrong-pin';
+  let key: CryptoKey;
+  try {
+    const w = await deriveKey(pin, fromB64(vault.salt), vault.iterations);
+    key = await crypto.subtle.unwrapKey('raw', fromB64(vault.wrapped), w, { name: 'AES-GCM', iv: fromB64(vault.iv) }, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  } catch {
+    return 'wrong-pin';
+  }
+  const prfSalt = randomBytes(32);
+  let credId: Uint8Array<ArrayBuffer>;
+  let prf: ArrayBuffer | undefined;
+  try {
+    const cred = (await navigator.credentials.create({
+      publicKey: {
+        rp: { name: 'Onco Command Centre' },
+        user: { id: randomBytes(16), name: 'OncoCC unlock', displayName: 'OncoCC unlock' },
+        challenge: randomBytes(32),
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 }
+        ],
+        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+        timeout: 60_000,
+        extensions: { prf: { eval: { first: prfSalt } } } as AuthenticationExtensionsClientInputs
+      }
+    })) as PublicKeyCredential | null;
+    if (!cred) return 'cancelled';
+    credId = new Uint8Array(cred.rawId);
+    const ext = cred.getClientExtensionResults() as PrfResults;
+    if (ext.prf?.enabled === false) return 'unsupported';
+    if (ext.prf?.results?.first) prf = asBuf(ext.prf.results.first);
+  } catch (e) {
+    return (e as Error).name === 'NotAllowedError' ? 'cancelled' : 'unsupported';
+  }
+  if (!prf) {
+    // Some phones only give the secret on the first sign-in, so ask for the fingerprint once more.
+    try {
+      prf = await prfFromPasskey(credId, prfSalt);
+    } catch (e) {
+      return (e as Error).message === 'nosupport' ? 'unsupported' : 'cancelled';
+    }
+  }
+  const wrapper = await prfKey(prf);
+  const w = await wrapDataKey(key, wrapper);
+  const rec: BioRecord = { credId: toB64(credId), prfSalt: toB64(prfSalt), ...w, created_at: now() };
+  await metaSet('bio', rec);
+  return 'ok';
+}
+
+/** Unlocks with the fingerprint. Returns false if cancelled or not recognised; the PIN still works. */
+export async function unlockWithBio(): Promise<boolean> {
+  const rec = await metaGet<BioRecord | null>('bio');
+  if (!rec) return false;
+  try {
+    const prf = await prfFromPasskey(fromB64(rec.credId), fromB64(rec.prfSalt));
+    dataKey = await unwrapDataKey(rec, await prfKey(prf));
+  } catch {
     return false;
   }
   await metaSet('failures', 0);
@@ -191,7 +326,11 @@ export async function changePin(oldPin: string, newPin: string): Promise<boolean
   return true;
 }
 
-export function lock() {
+// True after "Lock now", so the lock screen waits for a tap instead of asking for the fingerprint at once.
+export let lockedByHand = false;
+
+export function lock(byHand = false) {
+  lockedByHand = byHand;
   dataKey = null;
   cache.clear();
   clearBlobUrls();
