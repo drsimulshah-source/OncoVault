@@ -3,6 +3,8 @@ import { all, get, now, put, uid } from '../db';
 import { STATUSES } from '../data';
 import { Patient, Sex } from '../types';
 import { Chips, Empty, Field, Header, statusClass, useNav, useStore } from '../ui';
+import { parsePatient } from '../notesParse';
+import { MR, saveScan, ScanCard, ScanResult } from './Scan';
 import { ageSex, diagnosisText, digits, findDuplicates, fmtShort, nextPatientCode, patientVisits, primaryDiagnosis, search, today } from '../util';
 
 export function Patients({ q: initial = '' }: { q?: string }) {
@@ -106,7 +108,42 @@ export function PatientForm({ id, prefill, then }: { id?: string; prefill?: stri
   const [more, setMore] = useState(!!existing);
   const [err, setErr] = useState('');
   const [overrideDup, setOverrideDup] = useState(false);
-  const set = (k: keyof Patient, v: unknown) => setP((x) => ({ ...x, [k]: v }));
+  const [mr, setMr] = useState<Set<string>>(new Set());
+  const [scan, setScan] = useState<ScanResult | null>(null);
+  const [scanNote, setScanNote] = useState('');
+  const unmark = (k: string) => mr.has(k) && setMr((s) => new Set([...s].filter((x) => x !== k)));
+  const set = (k: keyof Patient, v: unknown) => {
+    setP((x) => ({ ...x, [k]: v }));
+    unmark(k);
+  };
+
+  const onScan = (r: ScanResult) => {
+    setScan(r);
+    const g = parsePatient(r.text);
+    const next: Partial<Patient> = { ...p };
+    const filled: string[] = [];
+    for (const k of ['name', 'sex', 'dob', 'mobile', 'alt_mobile', 'uhid', 'city', 'address', 'referring_doctor', 'occupation'] as const) {
+      const val = g[k];
+      if (val && !next[k]) {
+        (next as Record<string, unknown>)[k] = val;
+        filled.push(k);
+      }
+    }
+    if (g.age && !ageText && !next.dob) {
+      setAgeText(g.age);
+      filled.push('age');
+    }
+    setP(next);
+    setMr(new Set([...mr, ...filled]));
+    if (filled.some((k) => ['alt_mobile', 'uhid', 'city', 'address', 'referring_doctor', 'occupation'].includes(k))) setMore(true);
+    setScanNote(
+      !r.text.trim()
+        ? 'No text could be read from this photo. Type or dictate the details; the photo is still kept with the patient.'
+        : filled.length
+          ? `${filled.length} detail${filled.length === 1 ? '' : 's'} filled from the photo. Check each marked box, especially the spelling of the name and the mobile number.`
+          : 'The text was read, but no name, age, sex or mobile number could be picked out. Type them in; the photo is still kept with the patient.'
+    );
+  };
 
   const age = ageText ? Number(ageText) : undefined;
   const dups = existing ? [] : findDuplicates({ name: p.name, mobile: p.mobile, age, uhid: p.uhid });
@@ -131,6 +168,7 @@ export function PatientForm({ id, prefill, then }: { id?: string; prefill?: stri
       consent_records: consent ? existing?.consent_records || today() : undefined
     };
     await put('patients', rec);
+    if (scan && !existing) await saveScan(rec.id, 'Registration slip', today(), scan);
     nav.toast(existing ? 'Patient updated' : `Patient ${rec.code} created`);
     if (existing) nav.back();
     else if (then === 'visit') nav.replace({ name: 'visit', patientId: rec.id });
@@ -140,24 +178,36 @@ export function PatientForm({ id, prefill, then }: { id?: string; prefill?: stri
   return (
     <div className="screen">
       <Header title={existing ? 'Edit patient' : 'New patient'} sub={existing ? existing.code : 'Only the first four are required'} />
+      {!existing && <ScanCard kind="Registration slip" label="registration slip, OPD card or referral letter" title="Registration slip / OPD card" onResult={onScan} />}
+      {scanNote && <p className="note">{scanNote}</p>}
       <div className="card">
-        <Field label="Name *">
-          <input value={p.name || ''} onChange={(e) => set('name', e.target.value)} autoFocus={!existing && !p.name} autoCapitalize="words" />
-        </Field>
-        <Field label="Sex *" group>
-          <Chips options={['M', 'F', 'O'] as Sex[]} value={p.sex} onChange={(v) => set('sex', v)} />
-        </Field>
+        <MR on={mr.has('name')}>
+          <Field label="Name *">
+            <input value={p.name || ''} onChange={(e) => set('name', e.target.value)} autoFocus={!existing && !p.name && !scan} autoCapitalize="words" />
+          </Field>
+        </MR>
+        <MR on={mr.has('sex')}>
+          <Field label="Sex *" group>
+            <Chips options={['M', 'F', 'O'] as Sex[]} value={p.sex} onChange={(v) => set('sex', v)} />
+          </Field>
+        </MR>
         <div className="two">
-          <Field label="Age (years) *">
-            <input inputMode="numeric" value={ageText} onChange={(e) => setAgeText(e.target.value.replace(/\D/g, '').slice(0, 3))} disabled={!!p.dob} />
-          </Field>
-          <Field label="or date of birth">
-            <input type="date" value={p.dob || ''} max={today()} onChange={(e) => set('dob', e.target.value || undefined)} />
-          </Field>
+          <MR on={mr.has('age')}>
+            <Field label="Age (years) *">
+              <input inputMode="numeric" value={ageText} onChange={(e) => { setAgeText(e.target.value.replace(/\D/g, '').slice(0, 3)); unmark('age'); }} disabled={!!p.dob} />
+            </Field>
+          </MR>
+          <MR on={mr.has('dob')}>
+            <Field label="or date of birth">
+              <input type="date" value={p.dob || ''} max={today()} onChange={(e) => set('dob', e.target.value || undefined)} />
+            </Field>
+          </MR>
         </div>
-        <Field label="Mobile *">
-          <input type="tel" inputMode="tel" value={p.mobile || ''} onChange={(e) => set('mobile', e.target.value)} />
-        </Field>
+        <MR on={mr.has('mobile')}>
+          <Field label="Mobile *">
+            <input type="tel" inputMode="tel" value={p.mobile || ''} onChange={(e) => set('mobile', e.target.value)} />
+          </Field>
+        </MR>
 
         {dups.length > 0 && (
           <div className="dup">
@@ -194,35 +244,35 @@ export function PatientForm({ id, prefill, then }: { id?: string; prefill?: stri
         ) : (
           <>
             <div className="two">
-              <Field label="City">
+              <MR on={mr.has('city')}><Field label="City">
                 <input value={p.city || ''} onChange={(e) => set('city', e.target.value)} />
-              </Field>
-              <Field label="Alternate mobile">
+              </Field></MR>
+              <MR on={mr.has('alt_mobile')}><Field label="Alternate mobile">
                 <input type="tel" value={p.alt_mobile || ''} onChange={(e) => set('alt_mobile', e.target.value)} />
-              </Field>
+              </Field></MR>
             </div>
             <div className="two">
-              <Field label="Hospital UHID / MRN">
+              <MR on={mr.has('uhid')}><Field label="Hospital UHID / MRN">
                 <input value={p.uhid || ''} onChange={(e) => set('uhid', e.target.value)} />
-              </Field>
+              </Field></MR>
               <Field label="at hospital">
                 <input value={p.uhid_hospital || ''} onChange={(e) => set('uhid_hospital', e.target.value)} />
               </Field>
             </div>
             <div className="two">
-              <Field label="Referring doctor">
+              <MR on={mr.has('referring_doctor')}><Field label="Referring doctor">
                 <input value={p.referring_doctor || ''} onChange={(e) => set('referring_doctor', e.target.value)} />
-              </Field>
+              </Field></MR>
               <Field label="Referral source">
                 <input value={p.referral_source || ''} onChange={(e) => set('referral_source', e.target.value)} placeholder="Self, doctor, camp…" />
               </Field>
             </div>
-            <Field label="Occupation">
+            <MR on={mr.has('occupation')}><Field label="Occupation">
               <input value={p.occupation || ''} onChange={(e) => set('occupation', e.target.value)} />
-            </Field>
-            <Field label="Address">
+            </Field></MR>
+            <MR on={mr.has('address')}><Field label="Address">
               <textarea rows={2} value={p.address || ''} onChange={(e) => set('address', e.target.value)} />
-            </Field>
+            </Field></MR>
             <Field label="Status">
               <select value={p.status} onChange={(e) => set('status', e.target.value)}>
                 {STATUSES.map((s) => (
