@@ -1,5 +1,5 @@
 import { all, get, now, put, settings, uid, updateSettings } from './db';
-import { Diagnosis, FollowUp, OpdVisit, Patient, Staging } from './types';
+import { Diagnosis, FollowUp, OpdVisit, Patient, Staging, Task, TaskType } from './types';
 
 // ---------- Dates (local calendar dates as YYYY-MM-DD) ----------
 export function today(): string {
@@ -184,11 +184,12 @@ export function bucketOf(f: FollowUp): Bucket {
 
 // ---------- Search ----------
 export interface SearchHit {
-  kind: 'Patient' | 'Visit';
+  kind: 'Patient' | 'Visit' | 'HPR' | 'Report';
   patient: Patient;
   label: string;
   sub: string;
   visitId?: string;
+  docId?: string;
 }
 
 export function search(q: string): SearchHit[] {
@@ -215,5 +216,54 @@ export function search(q: string): SearchHit[] {
       hits.push({ kind: 'Visit', patient: p, visitId: v.id, label: `${p.name} — visit ${fmtDate(v.date)}`, sub: v.assessment || v.plan || v.chief_complaint || '' });
     }
   }
+  for (const h of all('hpr_reports')) {
+    const p = pmap.get(h.patient_id);
+    if (!p) continue;
+    const hay = norm(['hpr', h.histology, h.specimen, h.specimen_type, h.report_no, h.lab, h.pt && `pt${h.pt}`, h.pn && `pn${h.pn}`, h.comments, h.biomarkers, h.molecular].join(' '));
+    if (terms.every((t) => hay.includes(t))) hits.push({ kind: 'HPR', patient: p, label: `${p.name} — HPR ${fmtDate(h.date)}`, sub: h.histology || h.specimen || '' });
+  }
+  for (const d of all('documents')) {
+    const p = pmap.get(d.patient_id);
+    if (!p) continue;
+    const hay = norm([d.kind, d.lab, d.notes, d.text].join(' '));
+    if (terms.every((t) => hay.includes(t))) hits.push({ kind: 'Report', patient: p, docId: d.id, label: `${p.name} — ${d.kind} ${fmtDate(d.date)}`, sub: d.lab || '' });
+  }
   return hits.slice(0, 60);
+}
+
+// ---------- Reminders (tasks) ----------
+export function openTasks(patientId?: string): Task[] {
+  return all('tasks')
+    .filter((t) => t.status === 'Open' && (!patientId || t.patient_id === patientId))
+    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.created_at.localeCompare(b.created_at));
+}
+export function dueTasks(): Task[] {
+  const t = today();
+  return openTasks().filter((x) => x.due_date <= t);
+}
+export async function addTask(input: { patient_id?: string; type: TaskType; due_date: string; reason?: string }) {
+  return put('tasks', { id: uid(), created_at: now(), updated_at: now(), status: 'Open', ...input, history: [{ at: now(), action: `Set for ${fmtDate(input.due_date)}` }] });
+}
+export async function setTaskStatus(task: Task, status: Task['status'], note?: string, extra?: Partial<Task>) {
+  return put('tasks', {
+    ...task,
+    ...extra,
+    status,
+    done_at: status === 'Done' ? now() : task.done_at,
+    history: [...(task.history || []), { at: now(), action: note || status }]
+  });
+}
+/** Closes open reminders of these types for a patient, e.g. "HPR pending" when the HPR is entered. */
+export async function closeTasks(patientId: string, types: TaskType[], note: string) {
+  let n = 0;
+  for (const t of openTasks(patientId)) {
+    if (types.includes(t.type)) {
+      await setTaskStatus(t, 'Done', note);
+      n++;
+    }
+  }
+  return n;
+}
+export function taskTitle(t: Task) {
+  return t.reason ? `${t.type}: ${t.reason}` : t.type;
 }

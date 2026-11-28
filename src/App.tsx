@@ -9,6 +9,10 @@ import { VisitScreen } from './screens/Visit';
 import { DiagnosisScreen } from './screens/DiagnosisScreen';
 import { FollowUps } from './screens/FollowUps';
 import { AuditScreen, BackupScreen, More } from './screens/More';
+import { PhotoCompare, PhotoNew, PhotoScreen } from './screens/Photos';
+import { ReportNew, ReportScreen } from './screens/Reports';
+import { HprScreen } from './screens/Hpr';
+import { dueTasks, openFollowUps, today } from './util';
 
 type Phase = 'loading' | 'setup' | 'locked' | 'open';
 
@@ -58,7 +62,22 @@ export default function App() {
   return <Shell />;
 }
 
+/** Shows the number of calls and reminders due on the app icon, where the phone supports it. */
+function useBadge() {
+  useEffect(() => {
+    const n = openFollowUps().filter((f) => f.due_date <= today()).length + dueTasks().length;
+    const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    try {
+      if (n && nav.setAppBadge) nav.setAppBadge(n).catch(() => undefined);
+      else if (nav.clearAppBadge) nav.clearAppBadge().catch(() => undefined);
+    } catch {
+      /* not supported */
+    }
+  });
+}
+
 function Shell() {
+  useBadge();
   const [stack, setStack] = useState<Route[]>([{ name: 'today' }]);
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef<number>(0);
@@ -106,7 +125,7 @@ function Shell() {
       screen = <PatientForm id={route.id} />;
       break;
     case 'patient':
-      screen = <PatientPage key={route.id} id={route.id} />;
+      screen = <PatientPage key={route.id} id={route.id} tab={route.tab} />;
       break;
     case 'visit':
       screen = <VisitScreen key={route.visitId || route.patientId} patientId={route.patientId} visitId={route.visitId} />;
@@ -125,6 +144,24 @@ function Shell() {
       break;
     case 'audit':
       screen = <AuditScreen />;
+      break;
+    case 'photo-new':
+      screen = <PhotoNew patientId={route.patientId} />;
+      break;
+    case 'photo':
+      screen = <PhotoScreen key={route.id} id={route.id} />;
+      break;
+    case 'photo-compare':
+      screen = <PhotoCompare a={route.a} b={route.b} />;
+      break;
+    case 'report-new':
+      screen = <ReportNew patientId={route.patientId} kind={route.kind} />;
+      break;
+    case 'report':
+      screen = <ReportScreen key={route.id} id={route.id} />;
+      break;
+    case 'hpr':
+      screen = <HprScreen key={route.hprId || route.documentId || 'new'} patientId={route.patientId} hprId={route.hprId} documentId={route.documentId} />;
       break;
   }
 

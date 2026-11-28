@@ -1,18 +1,25 @@
 import { createContext, ReactNode, useContext, useSyncExternalStore } from 'react';
 import { getVersion, subscribe } from './db';
+import { ReportKind } from './types';
 
 export type Route =
   | { name: 'today' }
   | { name: 'patients'; q?: string }
   | { name: 'new-patient'; prefill?: string; then?: 'visit' }
-  | { name: 'patient'; id: string }
+  | { name: 'patient'; id: string; tab?: 'timeline' | 'photos' | 'reports' }
   | { name: 'edit-patient'; id: string }
   | { name: 'visit'; patientId: string; visitId?: string }
   | { name: 'diagnosis'; patientId: string; diagnosisId?: string }
   | { name: 'followups'; filter?: string }
   | { name: 'more' }
   | { name: 'backup' }
-  | { name: 'audit' };
+  | { name: 'audit' }
+  | { name: 'photo-new'; patientId: string }
+  | { name: 'photo'; id: string }
+  | { name: 'photo-compare'; a: string; b: string }
+  | { name: 'report-new'; patientId: string; kind?: ReportKind }
+  | { name: 'report'; id: string }
+  | { name: 'hpr'; patientId: string; hprId?: string; documentId?: string };
 
 export interface Nav {
   route: Route;

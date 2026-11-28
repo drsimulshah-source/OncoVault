@@ -1,7 +1,8 @@
 import { all, get, settings } from '../db';
 import { Empty, useNav, useStore } from '../ui';
-import { ageSex, bucketOf, daysBetween, diagnosisText, fmtDate, openFollowUps, primaryDiagnosis, today } from '../util';
+import { ageSex, bucketOf, daysBetween, diagnosisText, dueTasks, fmtDate, openFollowUps, primaryDiagnosis, today } from '../util';
 import { FollowUpRow } from './FollowUps';
+import { TaskRow } from './Reminders';
 
 export function Today() {
   useStore();
@@ -23,6 +24,8 @@ export function Today() {
   const needsBackup = patients.length > 0 && (backupAge === null || backupAge >= (s.backup_reminder_days || 1));
 
   const callList = [...overdue, ...dueToday].sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const reminders = dueTasks();
+  const unverified = all('hpr_reports').filter((h) => !h.verified);
   const recent = [...todays].sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   return (
@@ -82,6 +85,46 @@ export function Today() {
           </div>
         )}
       </section>
+
+      <section>
+        <h2 className="sec">Reminders due ({reminders.length})</h2>
+        {reminders.length === 0 ? (
+          <Empty>No reminders due.</Empty>
+        ) : (
+          <div className="list">
+            {reminders.slice(0, 8).map((x) => (
+              <TaskRow key={x.id} t={x} />
+            ))}
+            {reminders.length > 8 && (
+              <button className="link-more" onClick={() => nav.go({ name: 'followups', filter: 'reminders' })}>
+                See all {reminders.length}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {unverified.length > 0 && (
+        <section>
+          <h2 className="sec">Needs your review ({unverified.length})</h2>
+          <div className="list">
+            {unverified.slice(0, 8).map((h) => {
+              const p = get('patients', h.patient_id);
+              if (!p) return null;
+              return (
+                <button key={h.id} className="row" onClick={() => nav.go({ name: 'hpr', patientId: p.id, hprId: h.id })}>
+                  <div className="row-main">
+                    <div className="row-title">
+                      HPR to verify · {p.name} <span className="muted">{ageSex(p)}</span>
+                    </div>
+                    <div className="row-sub">Report of {fmtDate(h.date)}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section>
         <h2 className="sec">Seen today ({recent.length})</h2>

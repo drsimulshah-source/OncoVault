@@ -133,6 +133,99 @@ export interface Settings extends Base {
   backup_reminder_days: number;
 }
 
+export type PhotoPhase = 'Pre-treatment' | 'Intra-op' | 'Specimen' | 'Post-op' | 'Follow-up';
+
+export interface ImageRef {
+  blob_id: string;
+  thumb_id: string;
+  width: number;
+  height: number;
+}
+
+/** A clinical photograph. The image itself lives encrypted in the blob store. */
+export interface Photo extends Base, ImageRef {
+  patient_id: string;
+  taken_on: string;
+  site?: string;
+  phase?: PhotoPhase;
+  description?: string;
+}
+
+export type ReportKind = 'HPR' | 'FNAC' | 'CT' | 'MRI' | 'PET-CT' | 'USG' | 'Mammogram' | 'Endoscopy' | 'Bloods' | 'Discharge summary' | 'Referral letter' | 'Other';
+
+/** A captured report: one or more page images, and the text read from them on the phone. */
+export interface ReportDoc extends Base {
+  patient_id: string;
+  kind: ReportKind;
+  date: string;
+  lab?: string;
+  notes?: string;
+  pages: ImageRef[];
+  text?: string;
+  text_source?: 'ocr' | 'pdf' | 'typed';
+  hpr_id?: string;
+}
+
+export type PresentAbsent = 'Present' | 'Absent' | 'Indeterminate';
+
+export interface HprReport extends Base {
+  patient_id: string;
+  diagnosis_id?: string;
+  document_id?: string;
+  date: string;
+  lab?: string;
+  report_no?: string;
+  specimen_type?: 'Biopsy' | 'Core biopsy' | 'Excision' | 'Resection' | 'Frozen section' | 'Cytology';
+  specimen?: string;
+  histology?: string;
+  grade?: string;
+  tumour_size?: string;
+  doi_mm?: string;
+  lvi?: PresentAbsent;
+  pni?: PresentAbsent;
+  margin_status?: 'Free' | 'Close' | 'Involved';
+  closest_margin_mm?: string;
+  nodes_examined?: string;
+  nodes_positive?: string;
+  ene?: PresentAbsent;
+  yp?: boolean;
+  pt?: string;
+  pn?: string;
+  er?: string;
+  pr?: string;
+  her2?: string;
+  ki67?: string;
+  biomarkers?: string;
+  molecular?: string;
+  comments?: string;
+  /** Fields that were filled by the on-device text reader and not yet changed by hand. */
+  machine_read?: string[];
+  verified?: boolean;
+  staging_id?: string;
+}
+
+export type TaskType =
+  | 'Call'
+  | 'HPR pending'
+  | 'Report pending'
+  | 'Surgery planning'
+  | 'Post-op review'
+  | 'Drain removal'
+  | 'Suture removal'
+  | 'MDT'
+  | 'Referral'
+  | 'Other';
+
+export interface Task extends Base {
+  patient_id?: string;
+  type: TaskType;
+  due_date: string;
+  reason?: string;
+  status: 'Open' | 'Done' | 'Cancelled';
+  done_at?: string;
+  history?: { at: string; action: string }[];
+}
+
 export interface Tables {
   patients: Patient;
   diagnoses: Diagnosis;
@@ -140,6 +233,10 @@ export interface Tables {
   opd_visits: OpdVisit;
   follow_ups: FollowUp;
   hospitals: Hospital;
+  photos: Photo;
+  documents: ReportDoc;
+  hpr_reports: HprReport;
+  tasks: Task;
   audit_log: AuditEntry;
   settings: Settings;
 }
@@ -152,6 +249,10 @@ export const TABLES: TableName[] = [
   'opd_visits',
   'follow_ups',
   'hospitals',
+  'photos',
+  'documents',
+  'hpr_reports',
+  'tasks',
   'audit_log',
   'settings'
 ];
