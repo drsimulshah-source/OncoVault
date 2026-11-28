@@ -113,7 +113,7 @@ declare global {
  * The in-app camera. Pictures go straight into the app's encrypted store and never into
  * the phone's gallery or Google Photos. The patient's name stays on screen the whole time.
  */
-export function Camera({ patient, mode, title, onDone, onCancel }: { patient: Patient; mode: 'photo' | 'page'; title: string; onDone: (shots: ProcessedImage[]) => void; onCancel: () => void }) {
+export function Camera({ patient, mode, title, onDone, onCancel }: { patient?: Patient; mode: 'photo' | 'page'; title: string; onDone: (shots: ProcessedImage[]) => void; onCancel: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [shots, setShots] = useState<ProcessedImage[]>([]);
@@ -189,10 +189,8 @@ export function Camera({ patient, mode, title, onDone, onCancel }: { patient: Pa
   return (
     <div className="camera">
       <div className="cam-banner">
-        <div className="cam-name">{patient.name}</div>
-        <div className="cam-sub">
-          {ageSex(patient)} · {patient.code} · {title}
-        </div>
+        <div className="cam-name">{patient ? patient.name : 'New patient'}</div>
+        <div className="cam-sub">{patient ? `${ageSex(patient)} · ${patient.code} · ${title}` : title}</div>
       </div>
       <div className="cam-view">
         <video ref={video} playsInline muted autoPlay className={flash ? 'flash' : ''} />

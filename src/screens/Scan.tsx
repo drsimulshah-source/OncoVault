@@ -12,7 +12,7 @@ export interface ScanResult {
 }
 
 /** Photograph or upload notes, read them on the phone, and hand the text back to the form. */
-export function ScanCard({ patient, kind, title, autoOpen, onResult }: { patient: Patient; kind: ReportKind; title: string; autoOpen?: boolean; onResult: (r: ScanResult) => void }) {
+export function ScanCard({ patient, kind, title, label, autoOpen, onResult }: { patient?: Patient; kind: ReportKind; label?: string; title: string; autoOpen?: boolean; onResult: (r: ScanResult) => void }) {
   const [camera, setCamera] = useState(!!autoOpen);
   const [prog, setProg] = useState<{ v: number; label: string } | null>(null);
   const [err, setErr] = useState('');
@@ -80,7 +80,7 @@ export function ScanCard({ patient, kind, title, autoOpen, onResult }: { patient
 
   return (
     <div className="card scan-card">
-      <strong>📷 Fill from a photo of the {kind === 'OPD notes' ? 'OPD sheet' : 'operation notes'}</strong>
+      <strong>📷 Fill from a photo of the {label || (kind === 'OPD notes' ? 'OPD sheet' : 'operation notes')}</strong>
       <p className="small muted">Read on this phone. Printed or typed notes read well; handwriting usually does not. Every filled box is marked for you to check.</p>
       {pages.length > 0 && !prog && (
         <div className="thumbs small-thumbs">

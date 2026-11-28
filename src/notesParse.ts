@@ -147,3 +147,79 @@ export function parseOperative(text: string): OtGuess {
   for (const k of Object.keys(g) as (keyof OtGuess)[]) if (!g[k]) delete g[k];
   return g;
 }
+
+// ---------- New patient: registration slip, OPD card, referral letter ----------
+export interface PatientGuess {
+  name?: string;
+  age?: string;
+  sex?: 'M' | 'F' | 'O';
+  dob?: string;
+  mobile?: string;
+  alt_mobile?: string;
+  uhid?: string;
+  city?: string;
+  address?: string;
+  referring_doctor?: string;
+  occupation?: string;
+}
+
+function cleanName(s: string) {
+  return s
+    .replace(/\b(age|sex|gender|uhid|mrn|reg|mobile|ph|phone|date|dob)\b.*$/i, '')
+    .replace(/^(mr|mrs|ms|miss|master|shri|smt|sri|kum)\.?\s+/i, '')
+    .replace(/[^A-Za-z .'-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b([a-z])([a-z]*)/gi, (_, a: string, b: string) => a.toUpperCase() + b.toLowerCase());
+}
+
+function sexOf(s: string): PatientGuess['sex'] {
+  const x = s.trim().toLowerCase();
+  if (/^(m|male|man)$/.test(x)) return 'M';
+  if (/^(f|female|woman)$/.test(x)) return 'F';
+  if (/^(o|other|transgender|tg)$/.test(x)) return 'O';
+  return undefined;
+}
+
+export function parsePatient(raw: string): PatientGuess {
+  const t = raw.replace(/\r/g, '').replace(/[|]/g, ' ');
+  const g: PatientGuess = {};
+  let m: RegExpMatchArray | null;
+
+  if ((m = t.match(/(?:patient(?:'s)?\s*name|name\s*of\s*(?:the\s*)?patient|\bname)\s*[:\-.]?\s*([^\n]{2,60})/i))) {
+    const n = cleanName(m[1]);
+    if (n.length >= 3) g.name = n;
+  }
+
+  // "55/M", "55 Y / Male", "55 yrs M", "Age/Sex: 55/F"
+  if ((m = t.match(/\b(\d{1,3})\s*(?:y|yr|yrs|years?)?\s*[\/,\- ]\s*(m|f|male|female|o)\b/i))) {
+    if (+m[1] <= 110) g.age = m[1];
+    g.sex = sexOf(m[2]);
+  }
+  if (!g.age && (m = t.match(/\bage\s*(?:\/\s*sex)?\s*[:\-.]?\s*(\d{1,3})/i)) && +m[1] <= 110) g.age = m[1];
+  if (!g.sex && (m = t.match(/\b(?:sex|gender)\s*[:\-.]?\s*(male|female|m|f|other)\b/i))) g.sex = sexOf(m[1]);
+  if ((m = t.match(/\b(?:dob|d\.o\.b\.?|date of birth)\s*[:\-.]?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})/i))) {
+    const d = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    if (!isNaN(Date.parse(d))) g.dob = d;
+  }
+
+  // Indian mobile numbers: 10 digits starting 6-9, with or without +91 / 0.
+  const phones = [...t.matchAll(/(?:\+?91[\s-]?|\b0)?([6-9]\d{4}[\s-]?\d{5})\b/g)].map((x) => x[1].replace(/\D/g, ''));
+  const uniq = [...new Set(phones)];
+  if (uniq[0]) g.mobile = uniq[0];
+  if (uniq[1]) g.alt_mobile = uniq[1];
+
+  if ((m = t.match(/\b(?:uhid|mrn|mr\s*no|cr\s*no|reg(?:istration)?\.?\s*no|opd\s*no|hosp(?:ital)?\.?\s*no|ip\s*no|uid)\.?\s*[:\-#.]?\s*([A-Z0-9][A-Z0-9/\-]{2,})/i))) g.uhid = m[1];
+
+  if ((m = t.match(/\baddress\s*[:\-.]?\s*([^\n]{4,120})/i))) g.address = m[1].trim();
+  if ((m = t.match(/\b(?:city|town|place|village|district)\s*[:\-]\s*([A-Za-z][A-Za-z .]{2,40})/i))) g.city = m[1].trim();
+  else if (g.address) {
+    const parts = g.address.split(',').map((x) => x.replace(/\d{6}/, '').trim()).filter((x) => /^[A-Za-z .]{3,}$/.test(x));
+    if (parts.length) g.city = parts[parts.length - 1];
+  }
+  if ((m = t.match(/\b(?:ref(?:erred)?\.?\s*(?:by|from)|referring\s*doctor|ref\.?\s*dr)\s*[:\-.]?\s*((?:dr\.?\s*)?[A-Za-z .]{3,50})/i))) g.referring_doctor = m[1].trim().replace(/\s+/g, ' ');
+  if ((m = t.match(/\boccupation\s*[:\-.]?\s*([A-Za-z ]{3,40})/i))) g.occupation = m[1].trim();
+
+  for (const k of Object.keys(g) as (keyof PatientGuess)[]) if (!g[k]) delete g[k];
+  return g;
+}

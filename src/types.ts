@@ -154,7 +154,7 @@ export interface Photo extends Base, ImageRef {
   description?: string;
 }
 
-export type ReportKind = 'OPD notes' | 'Operative notes' | 'HPR' | 'FNAC' | 'CT' | 'MRI' | 'PET-CT' | 'USG' | 'Mammogram' | 'Endoscopy' | 'Bloods' | 'Discharge summary' | 'Referral letter' | 'Other';
+export type ReportKind = 'Registration slip' | 'OPD notes' | 'Operative notes' | 'HPR' | 'FNAC' | 'CT' | 'MRI' | 'PET-CT' | 'USG' | 'Mammogram' | 'Endoscopy' | 'Bloods' | 'Discharge summary' | 'Referral letter' | 'Other';
 
 /** A captured report: one or more page images, and the text read from them on the phone. */
 export interface ReportDoc extends Base {
